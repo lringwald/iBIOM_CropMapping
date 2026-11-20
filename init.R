@@ -22,7 +22,7 @@ CRAN_PKGS <- c(
   "arrow", "readxl", "readr", "stringr", "countrycode",
   "ggplot2", "patchwork", "scales", "knitr", "markdown",
   "jsonlite", "yaml", "eurostat", "giscoR", "nloptr", "matrixStats", "cli",
-  "devtools", "remotes"
+  "Rcpp", "devtools", "remotes"
 )
 
 miss <- CRAN_PKGS[!vapply(CRAN_PKGS, requireNamespace, logical(1), quietly = TRUE)]
@@ -31,17 +31,12 @@ if (length(miss)) {
   install.packages(miss)
 }
 
-if (!requireNamespace("downscalr", quietly = TRUE)) {
-  message(">>> installing tkrisztin/downscalr from GitHub...")
-  remotes::install_github("tkrisztin/downscalr@2d38f3fb78244b3c6a466ace2600ca70c396c37e", upgrade = "never")
-}
-
 if (file.exists("external/cascade-core/DESCRIPTION") && !requireNamespace("cascadecore", quietly = TRUE)) {
   message(">>> installing vendored external/cascade-core...")
   remotes::install_local("external/cascade-core", upgrade = "never")
 }
 
-ALL_PKGS <- c(CRAN_PKGS, "downscalr")
+ALL_PKGS <- CRAN_PKGS
 if (file.exists("external/cascade-core/DESCRIPTION") || requireNamespace("cascadecore", quietly = TRUE)) {
   ALL_PKGS <- c(ALL_PKGS, "cascadecore")
 }

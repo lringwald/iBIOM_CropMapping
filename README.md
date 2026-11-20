@@ -57,8 +57,8 @@ codes/
 ├── 01–03   run once     settings, input preparation, shared inputs
 ├── 04–12   per country  allocation of areas, irrigation, yields and additional variables
 ├── 13–15   after loop   summary over all countries, plots, SimU / GLOBIOM LU aggregation
-├── support/            prep_* (input preparation), fun_* (helper functions), plot_targets.R
-└── legacy/             earlier versions and the former Condor cluster setup, not used by main.R
+├── pasture/            P00–P16 European pasture & ruminant livestock disaggregation
+└── support/            prep_* (input preparation), fun_* (helper functions), plot_targets.R
 ```
 
 ### 3.0 Setup and Input Preparation
@@ -90,7 +90,7 @@ In the first step, land-use information from the LUM geodatabase is aggregated t
 The utilized agricultural area for each crop is adjusted so that the sum across all cells within a region matches the target agricultural area. A bias correction approach is applied, proportionally adjusting the prior probabilities to ensure the total allocated area aligns with the regional total. 
 
 * `08_prepare_targets.R`: Prepares the area, production and irrigation targets. This toggles between **GLOBIOM** (`croptargets_GLOBIOM.rds`) and historical **FAO** (`faostat_avg_1998_2002.rds`) targets; irrigation targets come from AQUASTAT.
-* `09_area_matching.R`: The core spatial allocation engine. It uses the `downscalr` package to distribute the regional targets into the 1km² crop area using the adjusted priors as weights.
+* `09_area_matching.R`: The core spatial allocation engine. It uses `cascadecore::downscale()` (vendored in `external/cascade-core`) to distribute the regional targets into the 1km² crop area using the adjusted priors as weights.
 * `10_irri_matching.R`: Allocates the irrigation targets using the irrigated area per cell binned into likelihood classes (91–100 ha first, cells with 0 ha excluded).
 
 ### 3.3 Harmonization of Production

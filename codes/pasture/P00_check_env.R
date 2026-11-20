@@ -81,8 +81,9 @@ if (!all_ok) {
   stop("One or more required input paths were not found across INPUT_DIR, LUM_DIR, or SHARED_INPUT_DIR.")
 }
 
-cat("\n=== Cascade-Core IPF Engine ===\n")
+cat("\n=== Cascade-Core Allocation Engine ===\n")
 eng <- ensure_cascade_engine()
 cat("  fienberg() ok  :", exists("fienberg", where = asNamespace("cascadecore"), mode = "function"), "\n")
+cat("  downscale() ok :", exists("downscale", where = asNamespace("cascadecore"), mode = "function"), "\n")
 
 cat("\nEnvironment check PASSED.\n")

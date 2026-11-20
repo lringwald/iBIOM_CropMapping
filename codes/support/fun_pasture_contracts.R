@@ -428,8 +428,13 @@ ensure_cascade_engine <- function(reload = FALSE) {
     )
   }
 
-  if (!exists("fienberg", where = asNamespace("cascadecore"), mode = "function")) {
-    stop("[cascade-core] Loaded cascadecore namespace does not expose fienberg().", call. = FALSE)
+  req_fns <- c("fienberg", "downscale", "downscale_control")
+  miss_fns <- req_fns[!vapply(req_fns, function(fn) {
+    exists(fn, where = asNamespace("cascadecore"), mode = "function")
+  }, logical(1))]
+  if (length(miss_fns) > 0L) {
+    stop(sprintf("[cascade-core] Loaded cascadecore namespace is missing: %s",
+                 paste(miss_fns, collapse = ", ")), call. = FALSE)
   }
 
   info$pinned_commit <- pinned

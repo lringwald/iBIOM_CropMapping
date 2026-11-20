@@ -22,12 +22,13 @@ library(terra)
 library(exactextractr)
 library(countrycode)
 library(data.table)
-library(downscalr)
 library(stringr)
 
-## Helper functions
+## Helper functions & cascade-core solver engine
 source("./codes/support/fun_yield_ordering_check.R")
 source("./codes/support/fun_area_balance_check.R")
+source("./codes/support/fun_pasture_contracts.R")
+ensure_cascade_engine()
 
 dir.create("output", showWarnings = FALSE)
 dir.create(paste0("output/",RESULT_TAG), showWarnings = FALSE)
