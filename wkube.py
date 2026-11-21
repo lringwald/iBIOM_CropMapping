@@ -2,9 +2,11 @@
 
 Usage (always ask user before dispatching):
     accli login
-    bash tools/stage_wkube_inputs.sh          # ensure non-LUM .rds inputs exist on /mnt/wdrv
+    bash tools/stage_wkube_inputs.sh          # ensure non-LUM inputs exist on /mnt/wdrv
     accli dispatch ibiom trial   -f wkube.py  # fast AT/NL/ES 2018 end-to-end verification
-    accli dispatch ibiom pasture_2018 -f wkube.py
+    accli dispatch ibiom pasture -f wkube.py  # EU-27+UK pasture 2018
+    accli dispatch ibiom cropland -f wkube.py # EU-27+UK cropland 2000
+    accli dispatch ibiom all     -f wkube.py  # combined pasture + cropland
     accli logs ibiom <job_id> --follow
 
 By default (when IBIOM_REPO_URL / IBIOM_REPO_REF are unset), `WKubeTask` uses accli's CAS
@@ -19,9 +21,10 @@ from accli import WKubeTask
 HERE = os.path.dirname(os.path.abspath(__file__))
 GB = 1024 ** 3
 
-PROJECT_WORK_ROOT = "/mnt/wdrv/iBIOM_pasture_livestock"
+PROJECT_WORK_ROOT = "/mnt/wdrv/iBIOM_CropMapping"
 LUM_HOSTED_DIR = "/mnt/wdrv/iBIOM_Explorer/Land_use_and_management"
 SHARED_PREPROC_DIR = "/mnt/wdrv/Data/preprocessed_data/iBIOM_CropMapping_input"
+VALID_TASKS = {"trial", "pasture", "cropland", "all", "check"}
 
 REPO_URL = os.environ.get("IBIOM_REPO_URL", "").strip()
 REPO_REF = os.environ.get("IBIOM_REPO_REF", "").strip()
@@ -42,7 +45,10 @@ CAS_EXCLUDE = "input/*,input/**,output/*,output/**,.git/*,.git/**,.rules-hub/*,.
 def routine(name, task, tag, years="2018", countries="all", result_tag="pasture_v1",
             cores=4, ram_gb=16, disk_local_gb=20, disk_work_gb=40, hours=6,
             extra_conf=None):
-    """Build a WKubeTask with unique per-tag WORK_DIR so /mnt/wdrv GIDs never collide."""
+    """Build a WKubeTask with validated task routing and unique per-tag WORK_DIR."""
+    if task not in VALID_TASKS:
+        raise ValueError(f"Unsupported task '{task}'; allowed: {sorted(VALID_TASKS)}")
+
     conf = {
         "TASK": task,
         "YEARS": str(years),
@@ -51,6 +57,7 @@ def routine(name, task, tag, years="2018", countries="all", result_tag="pasture_
         "LUM_DIR": LUM_HOSTED_DIR,
         "WORK_DIR": f"{PROJECT_WORK_ROOT}/{tag}",
         "SHARED_INPUT_DIR": SHARED_PREPROC_DIR,
+        "GAMS_PATH": "",
         "OUTPUT_DIR": "output",
         "LIVESTOCK_SOURCE": "faostat",
         "EMISSION_SOURCE": "FAO TIER 1",
@@ -72,7 +79,7 @@ def routine(name, task, tag, years="2018", countries="all", result_tag="pasture_
     )
 
     return WKubeTask(
-        name=f"ibiom-pasture: {name}",
+        name=f"ibiom-{task}: {name}",
         docker_filename="Dockerfile",
         command="/app/entrypoint.sh",
         required_cores=cores,
@@ -97,11 +104,12 @@ trial = routine(
     result_tag="pasture_v1", cores=4, ram_gb=16, disk_local_gb=20, disk_work_gb=20, hours=2,
 )
 
-pasture_2018 = routine(
+pasture = routine(
     "EU-27 + UK pasture & livestock (2018)",
     task="pasture", tag="pasture-2018", years="2018", countries="all",
     result_tag="pasture_2018", cores=8, ram_gb=32, disk_local_gb=30, disk_work_gb=50, hours=12,
 )
+pasture_2018 = pasture
 
 pasture_all_years = routine(
     "EU-27 + UK pasture & livestock (2000, 2010, 2018)",
@@ -110,9 +118,15 @@ pasture_all_years = routine(
 )
 
 cropland = routine(
-    "EU cropland downscaling (2018)",
-    task="cropland", tag="cropland-2018", years="2018", countries="all",
+    "EU-27 + UK cropland downscaling (2000)",
+    task="cropland", tag="cropland-2000", years="2000", countries="all",
     result_tag="res_v1", cores=8, ram_gb=32, disk_local_gb=30, disk_work_gb=50, hours=24,
+)
+
+cropland_2018 = routine(
+    "EU-27 + UK cropland downscaling (2018)",
+    task="cropland", tag="cropland-2018", years="2018", countries="all",
+    result_tag="cropland_2018", cores=8, ram_gb=32, disk_local_gb=30, disk_work_gb=50, hours=24,
 )
 
 all_tasks = routine(

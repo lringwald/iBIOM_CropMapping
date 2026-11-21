@@ -154,7 +154,7 @@ mkdir -p "$OUTPUT_DIR" "$OUTPUT_DIR/$RESULT_TAG"
 
 # Pin BLAS/OpenMP threads to 1
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
-export LUM_DIR SHARED_INPUT_DIR TASK YEARS COUNTRIES RESULT_TAG
+export LUM_DIR SHARED_INPUT_DIR GAMS_PATH TASK YEARS COUNTRIES RESULT_TAG
 
 # --- preserve local user_config.R if running outside container ---------------
 USER_CFG_BACKUP=""
@@ -205,14 +205,16 @@ cat > user_config.R <<EOF
 INPUT_DIR                   <- "$LOCAL_INPUT_DIR"
 LUM_DIR                     <- "$LUM_DIR"
 SHARED_INPUT_DIR            <- "$SHARED_INPUT_DIR"
-GAMS_PATH                   <- "C:/GAMS/49"
+GAMS_PATH                   <- "$GAMS_PATH"
 
 RESULT_TAG                  <- "$RESULT_TAG"
 RUN_YEARS                   <- $R_YEARS
+CROPLAND_COUNTRIES          <- $R_COUNTRIES
 GLOBIOM_targets             <- FALSE
 lum_crop_map                <- c(seq(2001, 2005, 1))
 FORCE_PREP                  <- $R_FORCE_PREP
 SKIP_EXISTING               <- $R_SKIP
+EXPORT_CROPLAND_SPATIAL     <- $R_SPATIAL
 
 PASTURE_RESULT_TAG          <- "$RESULT_TAG"
 PASTURE_RUN_YEARS           <- $R_YEARS
@@ -266,21 +268,20 @@ rm -f "$TMP_M" 2>/dev/null || true
 # --- dispatch requested task -------------------------------------------------
 case "$TASK" in
   check)
-    Rscript codes/pasture/P00_check_env.R
+    Rscript codes/pasture/p00_check_env.R
     ;;
   trial|pasture)
-    Rscript codes/pasture/P00_check_env.R
+    Rscript codes/pasture/p00_check_env.R
     Rscript main_pasture.R
     ;;
   cropland)
     Rscript main.R
     ;;
   all)
-    Rscript codes/pasture/P00_check_env.R
+    Rscript codes/pasture/p00_check_env.R
     Rscript main_pasture.R
     Rscript main.R
     ;;
 esac
 
 echo ">>> TASK=$TASK finished $(date -u +%FT%TZ)"
-

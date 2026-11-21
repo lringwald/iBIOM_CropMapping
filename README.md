@@ -1,153 +1,110 @@
-# Crop Distribution Downscaling System (CDDS)
+# iBIOM CropMapping & Pasture-Livestock Downscaling System
 
-**Title: Downscaled crop and management intensity map for the EU**
+**Title: Downscaled EU-27 + UK Cropland, Pasture & Ruminant Livestock Maps at 1 km (`EPSG:3035`)**
 
 ## Abstract
-Agricultural land use and management have profound impacts on natural resources such as soils, biodiversity, and air quality. Modeling the long-term effects of anthropogenic activities on these resources requires a comprehensive understanding of crop distribution, cultivation intensity, and the associated management practices. 
+Agricultural land use and management have profound impacts on soils, biodiversity, air quality, and greenhouse gas balances. This repository integrates two harmonized R pipelines sharing canonical LAMASUS 100 m Land Use and Management (`LUM`) inputs, single-source-of-truth lookup dictionaries (`codes/support/dictionaries/`), atomic I/O contracts (`codes/support/fun_contracts.R`), and the vendored `external/cascade-core` solver engine (`cascadecore::downscale()` and `cascadecore::fienberg()`):
 
-This repository contains the Crop Distribution Downscaling System (CDDS), an R-based pipeline designed to downscale crop area and production targets to a high-resolution 1 km² EEA reference grid. We present a spatially explicit crop and intensity map that integrates crop distribution with management intensity on Corine land-cover (CLC) data. The produced maps are calibrated to meet utilized agricultural area (UAA) and production targets from GLOBIOM and historical FAO statistics, using bias correction methods as well as an updating routine to adjust energy intensity levels based on a biophysical yield model (EPIC-IIASA). The approach resolves major crop types at 5 input intensity classes at a 1 km resolution.
+1. **Cropland Distribution Downscaling (`main.R`, `codes/01`–`16`)**: Downscales national FAO/GLOBIOM crop area, production, and AQUASTAT irrigation targets to the 1 km EEA grid (`grid_id`, `EPSG:3035`) across rainfed management intensity classes (`M1.rf`–`M5.rf`) and irrigated management (`M5.ir`), carrying yield, N fertilizer, irrigation water, topsoil SOC stock, and SOC change.
+2. **Pasture & Ruminant Livestock Disaggregation (`main_pasture.R`, `codes/pasture/p00`–`p16`)**: Pairs `LUM` classes `15`–`25` with EPIC-IIASA Grassland parameters, solves species shares (`dairy_cattle`, `non_dairy_cattle`, `sheep`, `goats`) via 2D IPF (`cascadecore::fienberg()`), reconciles FAOSTAT milk/meat/emissions accounts, and computes pasture soil GHG fluxes without species double counting (see [`README_pasture.md`](README_pasture.md)).
 
-## 1. Introduction
-Reducing the adverse environmental impacts of agriculture while improving resource management remains a crucial challenge for policymakers in the European Union. Effective environmental policies increasingly rely on ex-ante simulations that model the complex interactions between agricultural practices and the environment.
+See [`docs/rename_manifest.csv`](docs/rename_manifest.csv) for the full crosswalk of harmonized script names, `snake_case` columns, dictionaries, and standardized output file contracts.
 
-One critical aspect of these interactions is the intensity of agricultural inputs, particularly nitrogen fertilizers and intensive management practices. While high-input farming enhances short-term productivity, it has long-term negative consequences for multiple ecosystems. The environmental consequences of agriculture are highly dependent on local landscape characteristics, making spatial explicitness a critical factor in assessing impacts.
+---
 
-In this repository, we propose a crop and intensity mapping and harmonization approach designed for both ex-post and ex-ante modeling applications. Our method generates spatially explicit maps of crop distribution and management intensity, integrating probabilistic crop type estimates with agricultural statistics targets and high-resolution land-use data.
+## 1. Cropland Results Overview
 
-### Results
+Full-run EU-27 + UK figures (written to `images/` during full runs by `codes/16_run_report.R`):
 
-The figures below are from the latest full run (`iBIOM_v2`, EU-27 + UK, 2000). They are written by `codes/16_run_report.R`, which also produces a detailed run report with tables per country and crop (`output/<RESULT_TAG>/report/`).
-
-**Final 1 km map.** Every 1 km cell holds the area of each crop in each management class, together with yield, fertilizer N, irrigation water and soil carbon. Summarised here per cell: the crop with the largest area, the share of the cell under the target crops, the area-weighted management intensity class and the mean fertilizer N.
 ![EU overview of the downscaled crop map](images/results_00_eu_overview.png)
-
-**Irrigation water and soil carbon.** Area-weighted means over all target crops per 1 km cell (rainfed area included, so most cells outside the Mediterranean need no irrigation water). Emissions are shown as CO2 from the change in soil organic carbon (1 t C lost = 44/12 t CO2); there is no separate emission variable. Cyprus and Malta have no EPIC soil carbon data.
 ![Irrigation water and soil carbon](images/results_09_eu_water_soil_carbon.png)
-
-**Targets.** The national area and production targets come from FAO statistics and are shown below per crop (maps made with `codes/support/plot_targets.R`). Differences between the area and production patterns reflect regional differences in crop yields.
 ![Regional Crop Area Targets](images/target_maps_area_facetted.png)
 ![Regional Crop Production Targets](images/target_maps_prod_facetted.png)
-
-**Target fulfilment.** Area and production targets are met exactly for every country and crop. Irrigated area reaches 93% of the EU target: irrigation is only placed in cells with irrigated area in the Bonn layer, and in some countries there is too little crop area in those cells (e.g. Malta, Lithuania, Slovenia, Greece, Spain).
 ![Target fulfilment](images/results_01_target_fulfilment.png)
 ![Irrigation target fulfilment](images/results_07_map_irrigation_fulfilment.png)
-
-**Yield shifter.** Production is matched by scaling the input yields (EPIC, or old GLOBIOM data) per country and crop with a yield shifter = target production / production with the input yields. Values near 1 (white) mean the input yields agree with the statistics; red means the input yields are too high, blue too low. Fertilizer N, irrigation water and the SOC change are scaled with the same factor.
 ![Yield shifter](images/results_08_map_yield_shifter.png)
 
-## 2. Data
+---
 
-This pipeline integrates several spatial and statistical datasets to generate consistent maps:
+## 2. Repository Structure & Workflow
 
-### Land Use and Management (LUM) Data
-The foundation of our analysis is the Land Use and Management map (LAMASUS geodatabase), derived from the CORINE Land Cover (CLC) database. It differentiates between arable and permanent cropland and assesses management intensity using an irrigation layer and an energy input layer. Five arable intensity classes are utilized (LUM1 to LUM5), corresponding to very low to very high intensity.
+Copy [`user_config_TEMPLATE.R`](user_config_TEMPLATE.R) to `user_config.R` (never commit `user_config.R`) and run either pipeline standalone or both together via `entrypoint.sh` / WKUBE:
 
-### Crop Distribution Probabilities
-We employ probabilistic crop maps that provide stochastic information about the prevalence of different crops at a 1 km² resolution. These are derived from satellite imagery, ground observations, climate data, and soil characteristics.
-
-### Management-specific Yield and Emission Data (EPIC-IIASA)
-A regional biophysical modeling framework (EPIC-IIASA) provides simulated yield and carbon variables specifically for the LUM classes. It simulates five incrementally increasing fertilization intensities for each crop and spatial simulation unit (SimU). These simulations are mapped to the respective LUM classes (e.g., LUM1 = low intensity rainfed, LUM5 = high intensity irrigated/rainfed).
-
-## 3. Methodology & Code Workflow
-
-The routine is executed per year $t$ and per region $j$, locally. Copy `user_config_TEMPLATE.R` to `user_config.R`, set `INPUT_DIR`, `RUN_YEARS` and `RESULT_TAG`, and run `main.R`. It sources the numbered scripts in `codes/` in order:
-
+```text
+├── main.R                            Cropland downscaling pipeline orchestrator (01-16)
+├── main_pasture.R                    Pasture & livestock downscaling orchestrator (p02-p16)
+├── entrypoint.sh & wkube.py          Unified CLI / WKUBE container routing (trial | pasture | cropland | all | check)
+├── config/knobs.json                 Single knob registry -> generated config & docs/routine_config.schema.json
+├── external/cascade-core/            Vendored C++/R solver package (cascadecore::downscale, fienberg)
+├── docs/rename_manifest.csv          Harmonized script, column, config & file naming crosswalk
+└── codes/
+    ├── 01_settings.R                 Centralized path, dictionary & variable registry
+    ├── 02_prepare_inputs.R           Conditional preparation via codes/support/prep_*.R
+    ├── 03_load_shared_inputs.R       Loads country_grid, snapped EPIC points, SimU polygons
+    ├── 04_initialize_country.R       Resolves country/year rasters, EEA grid & authoritative dictionaries
+    ├── 05_prepare_startmap.R         Aggregates 100 m LUM cropland (2001-2005) onto 1 km grid_id cells
+    ├── 06_prepare_priors.R           Extracts CAPRI suitability priors via dictionaries/storm_prior_bands.csv
+    ├── 07_load_epic.R                Maps EPIC + legacy GLOBIOM yields and per-ha variables + proxy crosswalk
+    ├── 08_prepare_targets.R          Prepares national FAO/GLOBIOM area, production & AQUASTAT irrigation targets
+    ├── 09_area_matching.R            Constrained spatial allocation via cascadecore::downscale() + KL diagnostic
+    ├── 10_irri_matching.R            Binned irrigation likelihood placement (Bonn irrigated-area layer)
+    ├── 11_production_matching.R      Yield shifter reconciliation + area balance & monotonicity checks
+    ├── 12_country_outputs.R          Exports FLT4S COGs (NA=-9999) + GPKG + Parquet + 9-group JSON sidecars
+    ├── 13_summarise.R                Explicit path-resolved aggregation (no globs) -> RDS + 3 Parquets
+    ├── 14_plot_results.R             Target fulfilment plots (output/<tag>/plot/cropland_target_comparison.png)
+    ├── 15_aggregate_simu_lu.R        Pure-R SimU & GLOBIOM LU boundary aggregation (no gdxrrw)
+    ├── 16_run_report.R               Markdown & non-self-contained HTML report with KL & COG verification
+    ├── pasture/                      p00_check_env.R .. p16_run_report.R (pasture & ruminant livestock module)
+    └── support/
+        ├── fun_contracts.R           Shared atomic I/O, hydration guards, COG/Parquet/sidecar & adapters
+        ├── fun_pasture_contracts.R   Pasture 2D IPF solver wrapper & reference constant/GWP helpers
+        ├── dictionaries/             11 authoritative CSV dictionaries & crosswalks
+        └── prep_*.R                  Standalone raw-to-prepared processors (lowercase snake_case)
 ```
-codes/
-├── 01–03   run once     settings, input preparation, shared inputs
-├── 04–12   per country  allocation of areas, irrigation, yields and additional variables
-├── 13–15   after loop   summary over all countries, plots, SimU / GLOBIOM LU aggregation
-├── pasture/            P00–P16 European pasture & ruminant livestock disaggregation
-└── support/            prep_* (input preparation), fun_* (helper functions), plot_targets.R
+
+### Prepared Cropland Support Scripts (`codes/02_prepare_inputs.R`)
+To force re-generation of any prepared input, list its step name in `FORCE_PREP`:
+
+| Step (`FORCE_PREP`) | Support Script | Output |
+| :--- | :--- | :--- |
+| `country_grid` | `codes/support/prep_country_grid.R` | `output/country_grid.rds` |
+| `epic_map` | `codes/support/prep_epic_map.R` | `EPIC/MAP/EUEPIC_SimUID_1k_updt.rds` |
+| `simu_cr_lu_map` | `codes/support/prep_simu_cr_lu_map.R` | `mappings/SimU_CR_LU_map.rds` |
+| `epic_yields` | `codes/support/prep_epic_yields.R` | `EPIC/EPIC_yields.rds` |
+| `epic_vars` | `codes/support/prep_epic_vars.R` | `EPIC/EPIC_vars.rds` |
+| `globiom_old_crops` | `codes/support/prep_globiom_old_crops.R` | `EPIC/cropyieldsOLD_GLOBIOM.rds`, `EPIC/cropvarsOLD_GLOBIOM.rds` (needs `GAMS_PATH`) |
+| `globiom_targets` | `codes/support/prep_globiom_targets.R` | `targets/croptargets_GLOBIOM.rds` (only when `GLOBIOM_targets = TRUE`) |
+
+---
+
+## 3. Canonical Cropland Output Contracts (`output/<RESULT_TAG>/`)
+
+All internal tables use lowercase `snake_case` columns (`grid_id`, `x_laea_m`, `y_laea_m`, `nuts0_id`, `nuts_id`, `simu_id`, `crop_code`, `mgmt_class`, `year`, `area_km2`, `area_ha = area_km2 * 100`, `yield_t_ha`, `n_fert_kg_ha`, `irri_water_mm`, `soc_t_c_ha`, `soc_flux_t_c_ha_yr`):
+
+* `output/<tag>/cropland_<nuts0>_<year>_<tag>.rds`: Per country × year atomic bundle (`final_alloc`, `crop_summary`, `area_alloc_result`, `irri_summary`, `raster_table_max_rel_diff`, `prior_kl_div`).
+* `output/<tag>/country_res/` (each with 9-group `.json` sidecar):
+  * `<tag>_cropland_1km_<nuts0>_<year>.parquet`: Canonical cell × crop × management tabular Parquet (`area_km2` and `area_ha`).
+  * `<tag>_cropland_<layer>_1km_<nuts0>_<year>.tif` & `.gpkg` (`layer` in `area_ha`, `yield_t_ha`, `n_fert_kg_ha`, `irri_water_mm`, `soc_t_c_ha`, `soc_flux_t_c_ha_yr`): `FLT4S` COGs (`NAflag = -9999`), where `area_ha` is verified against the source table to relative diff `<= 1e-4`.
+* `output/<tag>/aggregated/`: `<tag>_cropland_aggregated.rds` plus `<tag>_cropland_{alloc,crop_summary,irri_summary}.parquet` (+ `.json` sidecars).
+* `output/<tag>/simu_res/`: `<tag>_cropland_simu_globiom.rds`, canonical `<tag>_cropland_simu_summary.parquet`, and GLOBIOM LU boundary `<tag>_cropland_globiom_lu.parquet` (+ `.json` sidecars; preserves upstream `M3.rf -> HI` per `lum_crop_classes.csv`).
+* `output/<tag>/report/`: `cropland_report_objects.rds`, CSV tables, `fig/*.png`, `<tag>_cropland_run_report.md`, and non-self-contained `<tag>_cropland_run_report.html`.
+* `output/<tag>/cropland_run_manifest.{rds,json}` & `cropland_layer_catalogue.csv`.
+
+---
+
+## 4. Per-Ha Variables, Soil Crosswalk & Upstream Fixes
+
+* **Scaled variables (`scale_vars`):** `n_fert_kg_ha`, `irri_water_mm`, and `soc_flux_t_c_ha_yr` scale uniformly by the per-crop production shifter `adj_factor`, while topsoil organic C stock `soc_t_c_ha` remains unscaled.
+* **Soil crosswalk (`codes/support/dictionaries/crop_crosswalk_epic.csv`):** Crops outside 1 km EPIC simulations inherit `soc_t_c_ha` and `soc_flux_t_c_ha_yr` from their closest EPIC proxy in the same cell and management class (`Srgh/Mill/SugC <- Corn`, `BeaD/ChkP/Gnut <- Soya`, `Cott <- Sunf`, `Cass/SwPo <- Pota`).
+* **Unified WKUBE execution:** Configure `TASK` in `{trial, pasture, cropland, all, check}` (plus `TRIAL=1` for fast `AT,NL,ES` 2018 checks on any task) via `bash entrypoint.sh` or `wkube.py`.
+
+---
+
+## 5. Verification Tests
+
+Run offline unit & end-to-end contract tests anytime from the repository root:
+
+```bash
+Rscript tests/test_cropland_area_matching.R
+Rscript tests/test_cropland_outputs_and_contracts.R
 ```
-
-### 3.0 Setup and Input Preparation
-* `01_settings.R`: Input paths, prepared-input file paths, and the additional variables carried along with the yields (`extra_vars`, `scale_vars`).
-* `02_prepare_inputs.R`: Runs a `codes/support/prep_*.R` script only if its output file does not exist yet (e.g. converting the old GLOBIOM `data_crops.gdx` to rds). To re-run a step, delete its output or list it in `FORCE_PREP` in `user_config.R`.
-
-  | Step | Support script | Output |
-  |---|---|---|
-  | `country_grid` | `prep_country_grid.R` | `output/country_grid.rds` |
-  | `EPIC_map` | `prep_EPIC_map.R` | `EPIC/MAP/EUEPIC_SimUID_1k_updt.rds` |
-  | `SimU_CR_LU_map` | `prep_SimU_CR_LU_map.R` | `mappings/SimU_CR_LU_map.rds` |
-  | `EPIC_yields` | `prep_EPIC_yields.R` | `EPIC/EPIC_yields.rds` |
-  | `EPIC_vars` | `prep_EPIC_vars.R` | `EPIC/EPIC_vars.rds` (FTN, IRGA, OCPD, dOCPD) |
-  | `GLOBIOM_old_crops` | `prep_GLOBIOM_old_crops.R` | `EPIC/cropyieldsOLD_GLOBIOM.rds`, `EPIC/cropvarsOLD_GLOBIOM.rds` |
-  | `GLOBIOM_targets` | `prep_GLOBIOM_targets.R` | `targets/croptargets_GLOBIOM.rds` (only if `GLOBIOM_targets = TRUE`) |
-
-* `03_load_shared_inputs.R`: Loads the country grid, the EPIC point map and the SimU shapes once for all countries.
-* `SKIP_EXISTING` (`user_config.R`): if `TRUE`, the country loop skips every country x year whose result `output/<RESULT_TAG>/<reg>_<year>_<RESULT_TAG>.rds` exists. The rds is written only after the country outputs (12), so an interrupted run resumes at the first incomplete country. Delete the rds (or set `FALSE`) to recompute a country.
-
-### 3.1 Initialization and Unharmonized Data
-In the first step, land-use information from the LUM geodatabase is aggregated to the EEA 1 km² pixel level to define the crop production areas. The crop probabilities are applied to the given arable areas, yielding an initial, unharmonized distribution.
-
-* `04_initialize_country.R`: Determines the input files and NUTS cells for the current country and year.
-* `05_prepare_startmap.R`: Prepares the starting agricultural areas using the 100m LUM raster overlaid on the 1km² EEA grid.
-* `06_prepare_priors.R`: Generates prior crop probabilities per grid cell based on multi-band suitability rasters.
-* `07_load_EPIC.R`: Maps EPIC yields and the additional variables (fertilizer, irrigation water, SOC, C flux) per management class to the EEA grid. Crops without new EPIC data use the old GLOBIOM data.
-
-### 3.2 Harmonization of Area
-The utilized agricultural area for each crop is adjusted so that the sum across all cells within a region matches the target agricultural area. A bias correction approach is applied, proportionally adjusting the prior probabilities to ensure the total allocated area aligns with the regional total. 
-
-* `08_prepare_targets.R`: Prepares the area, production and irrigation targets. This toggles between **GLOBIOM** (`croptargets_GLOBIOM.rds`) and historical **FAO** (`faostat_avg_1998_2002.rds`) targets; irrigation targets come from AQUASTAT.
-* `09_area_matching.R`: The core spatial allocation engine. It uses `cascadecore::downscale()` (vendored in `external/cascade-core`) to distribute the regional targets into the 1km² crop area using the adjusted priors as weights.
-* `10_irri_matching.R`: Allocates the irrigation targets using the irrigated area per cell binned into likelihood classes (91–100 ha first, cells with 0 ha excluded).
-
-### 3.3 Harmonization of Production
-Having harmonized the areas for all crops, these areas are combined with input intensity levels from the LUM geodatabase and pixel-specific yield data from EPIC-IIASA. The yields are scaled uniformly per crop and region so that the production targets are met; the additional variables are scaled with the same factor.
-
-* `11_production_matching.R`: Builds the final allocation per cell × management class × crop and applies the yield adjustment. Includes automatic checks: the allocated area must equal the LUM crop area (in total and per cell), and yields must increase with management intensity.
-* `12_country_outputs.R`: Writes national files (area, yield and each additional variable) as GeoPackage, GeoParquet (if the GDAL driver is available) and Cloud-Optimized GeoTIFF.
-
-## 4. Results
-
-For each region and year, `main.R` saves `final.alloc`, `show.res`, `result` and the irrigation overview as `.rds` files into `output/<RESULT_TAG>/`, and the national files into `output/<RESULT_TAG>/country_res/`. After the country loop:
-
-* `13_summarise.R`: Combines all countries into one table (`agg.res`, saved in `output/<RESULT_TAG>/aggregated/`).
-* `14_plot_results.R`: Plots area, production and irrigation against the targets.
-* `15_aggregate_SimU_LU.R`: Aggregates areas (sum) and per-ha variables (area-weighted) to SimU and the GLOBIOM LU grid.
-* `16_run_report.R`: Writes a run report (`output/<RESULT_TAG>/report/`, Markdown + self-contained HTML, figures and csv tables) with target fulfilment for area, production and irrigation, yield shifters, the additional variables, the SimU coverage and the git commit of the code. Can also be run on its own after a finished run: `source("user_config.R"); source("./codes/01_settings.R"); source("./codes/16_run_report.R")`.
-
-> [!NOTE] 
-> **Input Information Needed:** Final Output Visualizations 
-> 
-> `[Insert plots of harmonized crop area here]`
-> `[Insert plots of harmonized crop production here]`
-
-## 5. Additional Variables, Crosswalk and Data Fixes
-
-### 5.1 Additional per-ha variables
-Next to the yield (`YLD`, t/ha), every crop × management class × cell carries:
-
-| Column | Description | Unit | EPIC source | Old GLOBIOM source (`data_crops.gdx`) |
-|---|---|---|---|---|
-| `FTN` | N fertilization | kg N/ha | `N` scenario code of the runs (e.g. `N250`) | `FTN` |
-| `IRGA` | irrigation water | mm | `IRGA/` (M5.ir only, 0 for rainfed) | `WATER` × 100 (1000 m³/ha → mm), IR only |
-| `OCPD` | topsoil organic C stock (SOC) | t C/ha | `OCPD/` `OCPD.init` | – |
-| `dOCPD` | annual change in SOC (C flux / emissions) | t C/ha/yr | `OCPD/` `dOCPD` | – |
-
-A crop takes its values from the new 1 km² EPIC runs if EPIC simulates it; otherwise from the old GLOBIOM data. The variables listed in `scale_vars` (`01_settings.R`; default `FTN`, `IRGA`, `dOCPD`) are multiplied by the same per-crop production adjustment factor as the yield. The SOC stock `OCPD` is not scaled: a soil C stock does not depend on the yield bias, and scaling it produced artefacts (e.g. potato in Croatia, factor 0.34, would get 10 t C/ha next to 22–39 t C/ha for the other crops in the same cells).
-
-### 5.2 Crop crosswalk for crops without EPIC data
-GLOBIOM provides no SOC or C flux, so crops not simulated by EPIC take `crosswalk_vars` (default `OCPD`, `dOCPD`) from the EPIC data of the most similar simulated crop, in the same cell and management class. The table is `codes/support/crop_crosswalk_EPIC.csv`:
-
-| Crop | EPIC proxy | Rationale |
-|---|---|---|
-| Srgh (sorghum) | Corn | C4 summer cereal with similar phenology and management |
-| Mill (millet) | Corn | C4 summer cereal |
-| SugC (sugar cane) | Corn | C4 perennial grass; closest C4 crop simulated (not grown in the EU) |
-| BeaD (dry beans) | Soya | N-fixing grain legume |
-| ChkP (chickpea) | Soya | N-fixing grain legume |
-| Gnut (groundnut) | Soya | N-fixing oilseed legume |
-| Cott (cotton) | Sunf | warm-season dicot row crop, deep rooting, long season |
-| Cass (cassava) | Pota | root/tuber crop, similar residue and soil disturbance at harvest |
-| SwPo (sweet potato) | Pota | root/tuber crop |
-
-`FTN` and `IRGA` keep the crop-specific GLOBIOM values by default: EPIC applies the same N schedule to all crops (up to 250 kg N/ha at M5, also for soybean), which would strongly overstate N for legumes. To take them from the crosswalk as well, add them to `crosswalk_vars`. Cyprus and Malta have no EPIC coverage, so no crosswalk values exist there.
-
-### 5.3 Data fixes and their cause
-* **EPIC point offset (`03_load_shared_inputs.R`).** The EPIC SimUID points (`EUEPIC_SimUID_1k_updt`) should sit exactly at the 1 km cell centres, but ~13% of them (623k of 4.9M) are shifted by up to 0.5 m (e.g. x mod 1000 = 499.73). The fast coordinate join to the EEA grid requires an exact match, so these points were silently dropped. The coordinates are now rounded to the cell origin. Effect: in Croatia almost all points are affected — only 20 of 16,604 crop cells (the border pixels) were matched before, 16,593 after. Elsewhere the effect is negligible (+1 cell in SI, +4 in HU; Austria results are identical).
-* **Croatia override removed (`07_load_EPIC.R`).** Because only the border pixels of Croatia had EPIC data (a consequence of the offset above), Croatia used old GLOBIOM yields for all crops that GLOBIOM covers. With the offset fixed, Croatia is handled like every other country.
-* **OthAgr double count (`11_production_matching.R`).** OthAgr was allocated once per LUM class and again as its own row; it is now only added once. An automatic area-balance check after each country verifies that crops × management classes + OthAgr equal the LUM crop area, in total and per cell.
-* **Irrigation likelihood classes (`10_irri_matching.R`).** The irrigated area per cell (0–100 ha) is binned into 10 classes; irrigation targets are filled from 91–100 ha downwards, and cells with 0 ha never receive irrigation. Before, the bins counted upwards and were filled starting from the least irrigated cells.
-* **GLOBIOM LU codes (`15_aggregate_SimU_LU.R`).** `AllColRow` is taken from the LU codes (`ALLCOLROW`), as used in the GLOBIOM GDX, instead of the CR codes.

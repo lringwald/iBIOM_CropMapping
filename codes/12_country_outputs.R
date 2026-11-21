@@ -1,176 +1,184 @@
-##### CODE 12: national output files (area, yield and additional variables as gpkg, parquet, COG)
+##### CODE 12: national spatial exports (COG FLT4S NA=-9999, GPKG, Parquet, 9-group JSON sidecars)
+##### + raster-to-table double-precision conservation check (<= 1e-4)
 
-library(sf)
-library(dplyr)
-library(tidyr)
-library(terra)
+layer_cat <- load_lookup_csv(
+  cropland_layer_catalogue_csv,
+  req_cols = c("layer_key", "source_col", "variable_type", "value_semantics", "unit", "datatype", "nodata", "overview_resampling")
+)
 
-# ── 1. Format and Pivot Spatial Attributes ────────────────────────────────────
+## Attach exact 1 km EPSG:3035 cell origin coordinates to final_alloc
+eea_drop <- standardize_spatial_keys(sf::st_drop_geometry(temp_eea))
+if (!all(c("x_laea_m", "y_laea_m") %in% names(eea_drop))) {
+  cents <- sf::st_coordinates(sf::st_centroid(temp_eea))
+  eea_drop[, `:=`(
+    x_laea_m = floor(cents[, 1L] / 1000) * 1000,
+    y_laea_m = floor(cents[, 2L] / 1000) * 1000
+  )]
+}
+eea_coords <- unique(eea_drop[, .(
+  grid_id  = as.character(grid_id),
+  x_laea_m = as.numeric(x_laea_m),
+  y_laea_m = as.numeric(y_laea_m)
+)], by = "grid_id")
 
-# Create unique LUM-crop layer names
-cntr_res <- final.alloc %>%
-  mutate(layer_name = paste0(lu.to, "_", LUM.class))
+if (!all(c("x_laea_m", "y_laea_m") %in% names(final_alloc))) {
+  final_alloc <- merge(
+    data.table::as.data.table(final_alloc),
+    eea_coords,
+    by = "grid_id",
+    all.x = TRUE
+  )
+}
 
-# Pivot Area data to wide (CELLCODE × layer columns)
-area_wide <- cntr_res %>%
-  dplyr::select(CELLCODE, layer_name, value) %>%
-  pivot_wider(
-    id_cols = CELLCODE,
-    names_from = layer_name,
-    values_from = value,
-    values_fill = 0,
-    values_fn = sum
-  ) %>%
-  rename_with(~ paste0(.), -CELLCODE) # Suffix "_A" for Area
+raster_table_max_rel_diff <- NA_real_
 
-# Pivot per-ha attributes (yield + additional variables) to wide (CELLCODE × layer columns)
-# file label -> column in final.alloc
-attr_layers <- c(yield = "YLD", setNames(extra_vars, extra_vars))
-attr_layers <- attr_layers[attr_layers %in% names(cntr_res)]
+if (isTRUE(EXPORT_CROPLAND_SPATIAL)) {
+  c_dir <- file.path("output", RESULT_TAG, "country_res")
+  dir.create(c_dir, recursive = TRUE, showWarnings = FALSE)
 
-attr_wide <- lapply(attr_layers, function(v) {
-  cntr_res %>%
-    filter(lu.to != "OthAgr") %>%
-    dplyr::select(CELLCODE, layer_name, all_of(v)) %>%
-    pivot_wider(
-      id_cols = CELLCODE,
-      names_from = layer_name,
-      values_from = all_of(v),
-      values_fill = NA_real_,
-      values_fn = mean
+  out_layer_cat <- file.path("output", RESULT_TAG, "cropland_layer_catalogue.csv")
+  if (!file.exists(out_layer_cat)) {
+    file.copy(cropland_layer_catalogue_csv, out_layer_cat, overwrite = TRUE)
+  }
+  manifest_rel <- file.path("output", RESULT_TAG, "cropland_run_manifest.json")
+
+  ## 1. Canonical tabular long Parquet (grid_id x crop_code x mgmt_class, both area_km2 & area_ha)
+  pq_long_path <- file.path(c_dir, sprintf("%s_cropland_1km_%s_%s.parquet", RESULT_TAG, curr_nuts0, curr_year))
+  save_parquet_atomic(final_alloc, pq_long_path)
+  write_output_sidecar(
+    data_path     = pq_long_path,
+    product_name  = "ibiom_cropland_alloc_1km_parquet",
+    run_id        = RESULT_TAG,
+    nuts0_id      = curr_nuts0,
+    year          = curr_year,
+    domain        = "cropland",
+    spatial_meta  = list(
+      crs_epsg     = "EPSG:3035",
+      grid_id_col  = "grid_id",
+      resolution_m = c(1000, 1000),
+      n_rows       = nrow(final_alloc)
+    ),
+    bands_df      = layer_cat,
+    legend_file   = out_layer_cat,
+    manifest_path = manifest_rel
+  )
+
+  ## 2. Per-layer stacked GeoPackage + FLT4S COG (.tif) + 9-group JSON sidecars
+  cntr_res <- data.table::copy(final_alloc)[, band_name := paste0(crop_code, "_", mgmt_class)]
+  eea_geom <- dplyr::select(temp_eea, grid_id)
+
+  for (idx in seq_len(nrow(layer_cat))) {
+    l_row   <- layer_cat[idx]
+    l_key   <- as.character(l_row$layer_key)
+    src_col <- as.character(l_row$source_col)
+    is_ext  <- identical(l_row$variable_type, "extensive")
+    if (!src_col %in% names(cntr_res)) next
+
+    sub_dt <- if (is_ext) {
+      cntr_res[!is.na(get(src_col)), .(grid_id, band_name, val = as.numeric(get(src_col)))]
+    } else {
+      cntr_res[crop_code != "OthAgr" & !is.na(get(src_col)), .(grid_id, band_name, val = as.numeric(get(src_col)))]
+    }
+    if (nrow(sub_dt) == 0L) next
+
+    wide_dt <- data.table::dcast(
+      sub_dt,
+      grid_id ~ band_name,
+      value.var = "val",
+      fun.aggregate = if (is_ext) sum else mean,
+      fill = if (is_ext) 0 else NA_real_
     )
-})
+    band_cols <- setdiff(names(wide_dt), "grid_id")
+    if (length(band_cols) == 0L) next
 
+    wide_coords <- merge(eea_coords, wide_dt, by = "grid_id", all.x = TRUE)
+    if (is_ext) {
+      for (bc in band_cols) {
+        data.table::set(wide_coords, which(is.na(wide_coords[[bc]])), bc, 0)
+      }
+    }
 
-# ── 2. Join to Spatial Vector ──────────────────────────────────────────────────
+    ## GeoPackage (1 km EEA polygons, atomic temp -> rename + sidecar)
+    layer_sf  <- dplyr::left_join(eea_geom, dplyr::as_tibble(wide_coords), by = "grid_id")
+    gpkg_path <- file.path(c_dir, sprintf("%s_cropland_%s_1km_%s_%s.gpkg", RESULT_TAG, l_key, curr_nuts0, curr_year))
+    gpkg_tmp  <- paste0(gpkg_path, ".tmp.gpkg")
+    sf::st_write(layer_sf, gpkg_tmp, delete_dsn = TRUE, quiet = TRUE)
+    if (!file.rename(gpkg_tmp, gpkg_path)) {
+      stop(sprintf("[12_country_outputs] Atomic GPKG rename failed: %s -> %s", gpkg_tmp, gpkg_path))
+    }
 
-# Attach the data attributes flawlessly based on the shared CELLCODE string
-# temp.EEA is already an 'sf' object for the current country
-area_sf <- temp.EEA %>%
-  left_join(area_wide, by = "CELLCODE") %>%
-  mutate(across(where(is.numeric), ~ replace_na(., 0)))
-attr_sf <- lapply(attr_wide, function(w) {
-  temp.EEA %>%
-    left_join(w, by = "CELLCODE") %>%
-    mutate(across(where(is.numeric), ~ replace_na(., 0)))
-})
+    bands_meta <- data.frame(
+      band_index    = seq_along(band_cols),
+      band_name     = band_cols,
+      layer_key     = l_key,
+      unit          = as.character(l_row$unit),
+      variable_type = as.character(l_row$variable_type),
+      stringsAsFactors = FALSE
+    )
 
-# Ensure the output directory exists
-dir.create(paste0("output/", RESULT_TAG, "/country_res/"), recursive = TRUE, showWarnings = FALSE)
+    write_output_sidecar(
+      data_path     = gpkg_path,
+      product_name  = paste0("ibiom_cropland_", l_key, "_1km_gpkg"),
+      run_id        = RESULT_TAG,
+      nuts0_id      = curr_nuts0,
+      year          = curr_year,
+      domain        = "cropland",
+      spatial_meta  = list(
+        crs_epsg     = "EPSG:3035",
+        grid_id_col  = "grid_id",
+        geometry     = "Polygon (1 km EEA cell)",
+        n_features   = nrow(layer_sf)
+      ),
+      bands_df      = bands_meta,
+      legend_file   = out_layer_cat,
+      manifest_path = manifest_rel
+    )
 
-# Grab the current country name (assuming 'lama.reg' holds the loop's country string)
-current_country <- lama.reg
+    ## Cloud-Optimized GeoTIFF (FLT4S, NAflag=-9999) via shared fun_contracts helpers
+    r_stack  <- rasterize_1km_grid_dt(wide_coords, value_cols = band_cols, res = 1000, crs = "EPSG:3035")
+    cog_path <- file.path(c_dir, sprintf("%s_cropland_%s_1km_%s_%s.tif", RESULT_TAG, l_key, curr_nuts0, curr_year))
+    write_cog_raster(
+      r_stack, cog_path,
+      datatype            = as.character(l_row$datatype),
+      nodata              = as.numeric(l_row$nodata),
+      overview_resampling = as.character(l_row$overview_resampling)
+    )
 
+    val_sum <- list(status = "intensive_unchecked")
+    if (is_ext) {
+      rt_res <- verify_raster_vs_table(cog_path, wide_coords, extensive_cols = band_cols, rel_tol = 1e-4)
+      raster_table_max_rel_diff <- rt_res$max_rel_diff
+      val_sum <- list(
+        raster_table_max_rel_diff = rt_res$max_rel_diff,
+        worst_band                = rt_res$worst_band,
+        status                    = "PASS"
+      )
+    }
 
-# ── 3. Export as GeoPackage (.gpkg) — preserves long column names ─────────────
-
-area_gpkg_path <- sprintf("output/%s/country_res/%s_area_%s_results.gpkg", RESULT_TAG, RESULT_TAG, current_country)
-st_write(area_sf, area_gpkg_path, delete_dsn = TRUE, quiet = TRUE)
-
-for (lbl in names(attr_sf)) {
-  gpkg_path <- sprintf("output/%s/country_res/%s_%s_%s_results.gpkg", RESULT_TAG, RESULT_TAG, lbl, current_country)
-  st_write(attr_sf[[lbl]], gpkg_path, delete_dsn = TRUE, quiet = TRUE)
-}
-
-
-# ── 4. Export as GeoParquet (.parquet) ─────────────────────────────────────────
-# Requires GDAL >=3.5 built with Arrow/Parquet support.
-# If this errors with "Parquet driver not found", install/enable that GDAL build,
-# or swap these two calls for: sfarrow::st_write_parquet(area_sf, area_parquet_path)
-
-if ("Parquet" %in% st_drivers()$name) {
-  area_parquet_path <- sprintf("output/%s/country_res/%s_area_%s_results.parquet", RESULT_TAG, RESULT_TAG, current_country)
-  st_write(area_sf, area_parquet_path, driver = "Parquet", delete_dsn = TRUE, quiet = TRUE)
-
-  for (lbl in names(attr_sf)) {
-    parquet_path <- sprintf("output/%s/country_res/%s_%s_%s_results.parquet", RESULT_TAG, RESULT_TAG, lbl, current_country)
-    st_write(attr_sf[[lbl]], parquet_path, driver = "Parquet", delete_dsn = TRUE, quiet = TRUE)
+    ext_r <- terra::ext(r_stack)
+    sp_meta_cog <- list(
+      crs_epsg     = "EPSG:3035",
+      grid_id_col  = "grid_id",
+      resolution_m = c(1000, 1000),
+      extent       = c(ext_r[1], ext_r[3], ext_r[2], ext_r[4]),
+      nrows        = terra::nrow(r_stack),
+      ncols        = terra::ncol(r_stack),
+      nodata       = as.numeric(l_row$nodata),
+      datatype     = as.character(l_row$datatype),
+      layout       = "COG"
+    )
+    write_output_sidecar(
+      data_path          = cog_path,
+      product_name       = paste0("ibiom_cropland_", l_key, "_1km_cog"),
+      run_id             = RESULT_TAG,
+      nuts0_id           = curr_nuts0,
+      year               = curr_year,
+      domain             = "cropland",
+      spatial_meta       = sp_meta_cog,
+      bands_df           = bands_meta,
+      legend_file        = out_layer_cat,
+      validation_summary = val_sum,
+      manifest_path      = manifest_rel
+    )
   }
-} else {
-  message("  GDAL Parquet driver not available, skipping .parquet export")
-}
-
-
-# ── 5. Export as Cloud-Optimized GeoTIFF (stacked, one band per layer) ────────
-# Rasterizes each numeric attribute column onto a common grid derived from the
-# CELLCODE polygons themselves, then stacks all bands into one COG per file.
-# Assumes temp.EEA is a regular grid of square cells (true for EEA reference grids).
-library(sf)
-library(dplyr)
-library(terra)
-
-# ── Fast grid rasterizer: for polygon layers that are a perfect regular grid ──
-fast_rasterize_grid <- function(poly_sf, out_path, id_col = "CELLCODE") {
-
-  value_cols <- poly_sf %>%
-    st_drop_geometry() %>%
-    dplyr::select(where(is.numeric), -any_of(id_col)) %>%
-    names()
-
-  if (length(value_cols) == 0) {
-    stop("No numeric columns found to rasterize in ", out_path)
-  }
-
-  # Centroids give exact grid coordinates (fast, no overlay needed)
-  cent <- st_centroid(poly_sf) %>% st_coordinates()
-
-  # Infer resolution from spacing between unique centroid coordinates
-  ux <- sort(unique(round(cent[, 1], 1)))
-  uy <- sort(unique(round(cent[, 2], 1)))
-  res_x <- min(diff(ux))
-  res_y <- min(diff(uy))
-  if (abs(res_x - res_y) > 1e-6) {
-    warning("x/y resolution differ (", res_x, " vs ", res_y, ") — grid may not be square")
-  }
-  res <- res_x
-
-  # Grid extent (cell edges, not centroids)
-  xmin <- min(ux) - res / 2
-  xmax <- max(ux) + res / 2
-  ymin <- min(uy) - res / 2
-  ymax <- max(uy) + res / 2
-  ncols <- round((xmax - xmin) / res)
-  nrows <- round((ymax - ymin) / res)
-
-  # Integer row/col index for every polygon, straight from its centroid
-  col_idx <- floor((cent[, 1] - xmin) / res) + 1
-  row_idx <- nrows - floor((cent[, 2] - ymin) / res)  # flip: raster row 1 = top (ymax)
-
-  template <- rast(
-    nrows = nrows, ncols = ncols,
-    xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax,
-    crs = st_crs(poly_sf)$wkt
-  )
-  cell_no <- cellFromRowCol(template, row_idx, col_idx)
-
-  df <- st_drop_geometry(poly_sf)
-
-  # Direct vectorized assignment per band — no polygon overlay
-  band_list <- lapply(value_cols, function(col) {
-    r <- template
-    vals <- rep(NA_real_, ncell(template))
-    vals[cell_no] <- df[[col]]
-    values(r) <- vals
-    r
-  })
-  r_stack <- rast(band_list)
-  names(r_stack) <- value_cols
-
-  writeRaster(
-    r_stack,
-    out_path,
-    filetype = "COG",
-    gdal = c("COMPRESS=DEFLATE", "PREDICTOR=2", "OVERVIEWS=AUTO"),
-    overwrite = TRUE
-  )
-
-  invisible(r_stack)
-}
-
-area_cog_path <- sprintf("output/%s/country_res/%s_area_%s_results.tif", RESULT_TAG, RESULT_TAG, current_country)
-fast_rasterize_grid(area_sf, area_cog_path)
-
-for (lbl in names(attr_sf)) {
-  cog_path <- sprintf("output/%s/country_res/%s_%s_%s_results.tif", RESULT_TAG, RESULT_TAG, lbl, current_country)
-  fast_rasterize_grid(attr_sf[[lbl]], cog_path)
 }

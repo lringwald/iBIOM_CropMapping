@@ -1,0 +1,40 @@
+aquastat_item,crop_code,mapping_tier
+Wheat,Whea,direct
+Barley,Barl,direct
+Potatoes,Pota,direct
+Soybeans,Soya,direct
+Sugar beet,Sgbt,direct
+Sunflower,Sunf,direct
+Maize,Corn,direct
+Rice,Rice,direct
+Other cereals,Srgh,direct
+Other cereals,Mill,direct
+Other cereals,WRye,direct
+Leguminous crops,BeaD,direct
+Leguminous crops,ChkP,direct
+Other crops,Cass,direct
+Other crops,SwPo,direct
+Other crops,SugC,direct
+Cotton,Cott,direct
+Other crops,Rape,direct
+Other crops,Gnut,direct
+Other cereals,Whea,aggregate
+Other cereals,Barl,aggregate
+Other cereals,Corn,aggregate
+Other cereals,Mill,aggregate
+Other cereals,Srgh,aggregate
+Other cereals,Rice,aggregate
+Other cereals,WRye,aggregate
+Leguminous crops,Soya,aggregate
+Leguminous crops,BeaD,aggregate
+Leguminous crops,ChkP,aggregate
+Other crops,Pota,aggregate
+Other crops,Sgbt,aggregate
+Other crops,Sunf,aggregate
+Other crops,Rape,aggregate
+Other crops,Gnut,aggregate
+Other crops,Cott,aggregate
+Other crops,SugC,aggregate
+Other crops,Cass,aggregate
+Other crops,SwPo,aggregate
+

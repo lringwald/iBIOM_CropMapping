@@ -1,0 +1,134 @@
+##### CODE 15: aggregate 1 km cropland results to SimU and GLOBIOM LU grid
+##### Preserves strict conservation & M3.rf -> HI mapping per lum_crop_classes.csv (no gdxrrw)
+
+agg_path <- file.path("output", RESULT_TAG, "aggregated", sprintf("%s_cropland_aggregated.rds", RESULT_TAG))
+if (!file.exists(agg_path)) stop("[15_aggregate_simu_lu] Aggregated bundle not found: ", agg_path)
+agg_res <- readRDS(agg_path)
+if (!identical(agg_res$run_id, RESULT_TAG)) stop("[15_aggregate_simu_lu] Run ID mismatch in ", agg_path)
+
+country_lookup   <- load_lookup_csv(country_lookup_csv, req_cols = c("nuts0_id", "globiom_region", "in_eu28_lum"), key_cols = "nuts0_id")
+lum_crop_classes <- load_lookup_csv(lum_crop_classes_csv, req_cols = c("lum_class", "mgmt_class", "globiom_tech"), key_cols = "mgmt_class")
+
+check_file_hydrated(cell_simu_map_path, check_magic = FALSE)
+cropmap <- standardize_spatial_keys(data.table::fread(cell_simu_map_path))[, .(grid_id = as.character(grid_id), simu_id = as.character(simu_id))]
+res_ids <- unique(as.character(agg_res$final_alloc$grid_id))
+cropmap <- unique(cropmap[grid_id %in% res_ids])
+
+alloc_dt <- data.table::as.data.table(agg_res$final_alloc)[, grid_id := as.character(grid_id)]
+attr_vars <- intersect(c("yield_t_ha", extra_vars), names(alloc_dt))
+attr_w    <- paste0("w.", attr_vars)
+
+## Area-weighted sums of per-ha attributes through spatial aggregation
+simu_joined <- dplyr::as_tibble(alloc_dt) %>%
+  dplyr::left_join(dplyr::as_tibble(cropmap), by = "grid_id", relationship = "many-to-many") %>%
+  dplyr::mutate(
+    dplyr::across(dplyr::all_of(attr_vars), ~ ifelse(is.na(.x), 0, area_km2), .names = "w.{.col}"),
+    dplyr::across(dplyr::all_of(attr_vars), ~ dplyr::coalesce(.x * area_km2, 0))
+  ) %>%
+  dplyr::group_by(simu_id, mgmt_class, crop_code, year) %>%
+  dplyr::summarise(dplyr::across(c(area_km2, dplyr::all_of(attr_vars), dplyr::all_of(attr_w)), sum), .groups = "drop")
+
+## Conservation check against mapped grid cells in final_alloc
+mapped_alloc_km2 <- sum(alloc_dt[grid_id %in% unique(cropmap$grid_id)]$area_km2, na.rm = TRUE)
+simu_alloc_km2   <- sum(simu_joined[!is.na(simu_joined$simu_id), ]$area_km2, na.rm = TRUE)
+if (mapped_alloc_km2 > 0 && abs(simu_alloc_km2 - mapped_alloc_km2) > 1e-6 * mapped_alloc_km2) {
+  stop(sprintf("[15_aggregate_simu_lu] Area conservation failed on SimU mapping: simu=%.6f km2 vs mapped=%.6f km2",
+               simu_alloc_km2, mapped_alloc_km2))
+}
+
+## Canonical SimU summary table (before GLOBIOM LU aggregation & boundary rename)
+simu_summary <- data.table::as.data.table(simu_joined)[!is.na(simu_id)]
+for (v in attr_vars) {
+  wcol <- paste0("w.", v)
+  simu_summary[, (v) := ifelse(get(wcol) > 0, get(v) / get(wcol), NA_real_)]
+}
+simu_summary[, area_ha := area_km2 * 100]
+simu_summary[, (attr_w) := NULL]
+
+## Aggregate further to GLOBIOM LU units (ALLCOLROW, AltiClass, SlpClass, SoilClass)
+check_file_hydrated(simu_map_path, check_magic = TRUE)
+full_map <- readRDS(simu_map_path) %>%
+  dplyr::rename(AllColRow = ALLCOLROW, ANYREGION = ALLCOUNTRY, AEZCLASS = AezClass) %>%
+  dplyr::select(-dplyr::any_of("ColRow30")) %>%
+  standardize_spatial_keys() %>%
+  dplyr::as_tibble() %>%
+  dplyr::mutate(simu_id = as.character(simu_id))
+
+eu28_globiom_regions <- as.character(country_lookup[in_eu28_lum == TRUE]$globiom_region)
+tech_map <- dplyr::as_tibble(lum_crop_classes[, .(mgmt_class, ALLTECH = globiom_tech)])
+
+luid_res <- dplyr::as_tibble(simu_joined) %>%
+  dplyr::filter(!is.na(simu_id)) %>%
+  dplyr::left_join(full_map, by = "simu_id") %>%
+  dplyr::filter(!is.na(ANYREGION), ANYREGION %in% eu28_globiom_regions) %>%
+  dplyr::left_join(tech_map, by = "mgmt_class") %>%
+  dplyr::mutate(ALLTECH = dplyr::coalesce(ALLTECH, as.character(mgmt_class))) %>%
+  dplyr::group_by(ANYREGION, AllColRow, AltiClass, SlpClass, SoilClass, crop_code, ALLTECH) %>%
+  dplyr::summarise(dplyr::across(c(area_km2, dplyr::all_of(attr_vars), dplyr::all_of(attr_w)), sum), .groups = "drop")
+
+for (v in attr_vars) {
+  wcol <- paste0("w.", v)
+  luid_res[[v]] <- ifelse(luid_res[[wcol]] > 0, luid_res[[v]] / luid_res[[wcol]], NA_real_)
+}
+
+## Map internal snake_case attribute names back to GLOBIOM CROP_DATA boundary ALLITEM tokens
+globiom_item_map <- c(
+  BaseArea           = "BaseArea",
+  yield_t_ha         = "YLD",
+  n_fert_kg_ha       = "FTN",
+  irri_water_mm      = "IRGA",
+  soc_t_c_ha         = "OCPD",
+  soc_flux_t_c_ha_yr = "dOCPD"
+)
+
+globiom_lu <- luid_res %>%
+  dplyr::mutate(BaseArea = area_km2 / 10, SPECIES = crop_code) %>%
+  dplyr::select(-crop_code, -area_km2, -dplyr::all_of(attr_w)) %>%
+  dplyr::filter(!(SPECIES == "OthAgr" & ALLTECH != "OthAgr")) %>%
+  tidyr::pivot_longer(c(BaseArea, dplyr::all_of(attr_vars)), names_to = "ALLITEM", values_to = "value") %>%
+  dplyr::filter(!is.na(value)) %>%
+  dplyr::mutate(
+    ALLITEM = dplyr::recode(ALLITEM, !!!globiom_item_map),
+    ALLITEM = ifelse(ALLITEM == "YLD", SPECIES, ALLITEM)
+  )
+
+simu_dir     <- file.path("output", RESULT_TAG, "simu_res")
+dir.create(simu_dir, recursive = TRUE, showWarnings = FALSE)
+simu_rds     <- file.path(simu_dir, sprintf("%s_cropland_simu_globiom.rds", RESULT_TAG))
+simu_sum_pq  <- file.path(simu_dir, sprintf("%s_cropland_simu_summary.parquet", RESULT_TAG))
+globiom_pq   <- file.path(simu_dir, sprintf("%s_cropland_globiom_lu.parquet", RESULT_TAG))
+
+save_rds_atomic(
+  list(run_id = RESULT_TAG, simu_summary = simu_summary, globiom_lu = globiom_lu),
+  simu_rds
+)
+save_parquet_atomic(simu_summary, simu_sum_pq)
+save_parquet_atomic(globiom_lu, globiom_pq)
+
+out_layer_cat <- file.path("output", RESULT_TAG, "cropland_layer_catalogue.csv")
+manifest_rel  <- file.path("output", RESULT_TAG, "cropland_run_manifest.json")
+yrs_str       <- paste(sort(unique(agg_res$crop_summary$year)), collapse = ",")
+
+write_output_sidecar(
+  data_path     = simu_sum_pq,
+  product_name  = "ibiom_cropland_simu_summary_parquet",
+  run_id        = RESULT_TAG,
+  year          = yrs_str,
+  domain        = "cropland",
+  spatial_meta  = list(crs_epsg = "EPSG:3035", unit_id = "simu_id x crop_code x mgmt_class", n_rows = nrow(simu_summary)),
+  legend_file   = if (file.exists(out_layer_cat)) out_layer_cat else NULL,
+  manifest_path = if (file.exists(manifest_rel)) manifest_rel else NULL
+)
+write_output_sidecar(
+  data_path     = globiom_pq,
+  product_name  = "ibiom_cropland_globiom_lu_parquet",
+  run_id        = RESULT_TAG,
+  year          = yrs_str,
+  domain        = "cropland",
+  spatial_meta  = list(crs_epsg = "EPSG:3035", unit_id = "ANYREGION x AllColRow x AltiClass x SlpClass x SoilClass", n_rows = nrow(globiom_lu)),
+  legend_file   = if (file.exists(out_layer_cat)) out_layer_cat else NULL,
+  manifest_path = if (file.exists(manifest_rel)) manifest_rel else NULL
+)
+
+message(sprintf("  [15_aggregate_simu_lu] Saved %s (%d SimU rows, %d GLOBIOM LU rows)",
+                simu_rds, nrow(simu_summary), nrow(globiom_lu)))

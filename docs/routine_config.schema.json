@@ -10,7 +10,7 @@
     "TASK": {
       "type": "string",
       "title": "Workflow Task",
-      "description": "Workflow Task -- Execution task: 'trial' runs P00_check_env.R + main_pasture.R for AT, NL, ES in 2018; 'pasture' runs the pasture & ruminant livestock downscaling pipeline; 'cropland' runs main.R; 'all' runs both pasture and cropland pipelines; 'check' runs P00_check_env.R only.",
+      "description": "Workflow Task -- Execution task: 'trial' runs codes/pasture/p00_check_env.R + main_pasture.R for AT, NL, ES in 2018; 'pasture' runs the pasture & ruminant livestock downscaling pipeline; 'cropland' runs main.R; 'all' runs both pasture and cropland pipelines; 'check' runs codes/pasture/p00_check_env.R only.",
       "default": "trial",
       "enum": [
         "trial",
@@ -29,7 +29,7 @@
     "COUNTRIES": {
       "type": "string",
       "title": "Country Subset (NUTS0)",
-      "description": "Country Subset (NUTS0) -- Comma-separated NUTS0 country codes (e.g. 'AT,NL,ES'), or 'all' for all mapped EU countries (excluding CY which has 0 pixels). Trial mode defaults 'all' to 'AT,NL,ES'.",
+      "description": "Country Subset (NUTS0) -- Comma-separated NUTS0 country codes (e.g. 'AT,NL,ES'), or 'all' for all mapped EU countries (excluding CY which has 0 pasture pixels). Trial mode (TASK='trial' or TRIAL='1') defaults 'all' to 'AT,NL,ES'.",
       "default": "all"
     },
     "RESULT_TAG": {
@@ -48,13 +48,19 @@
       "type": "string",
       "title": "Persistent Output Work Directory",
       "description": "Persistent Output Work Directory -- Persistent shared storage directory under /mnt/wdrv where output/ is redirected so the WKUBE uploader collects artifacts.",
-      "default": "/mnt/wdrv/iBIOM_pasture_livestock"
+      "default": "/mnt/wdrv/iBIOM_CropMapping"
     },
     "SHARED_INPUT_DIR": {
       "type": "string",
       "title": "Shared Preprocessed Input Directory",
-      "description": "Shared Preprocessed Input Directory -- Shared drive location holding prepared non-LUM input .rds artifacts (EPIC_grass_params.rds, FAOSTAT accounts, Eurostat priors, 1 km grid mapping).",
+      "description": "Shared Preprocessed Input Directory -- Shared drive location holding prepared non-LUM input artifacts (EPIC_grass_params.parquet, FAOSTAT accounts, Eurostat priors, EEA/EPIC/GLOBIOM cropland tables, 1 km grid mapping).",
       "default": "/mnt/wdrv/Data/preprocessed_data/iBIOM_CropMapping_input"
+    },
+    "GAMS_PATH": {
+      "type": "string",
+      "title": "Optional GAMS Installation Path",
+      "description": "Optional GAMS Installation Path -- Optional path to GAMS binary directory (needed only if re-building legacy GLOBIOM .gdx tables via prep_globiom_old_crops.R or prep_globiom_targets.R). OPTIONAL: leave empty for empty/default.",
+      "default": ""
     },
     "OUTPUT_DIR": {
       "type": "string",
@@ -105,7 +111,7 @@
     "EXPORT_SPATIAL": {
       "type": "string",
       "title": "Export Spatial Country Outputs",
-      "description": "Export Spatial Country Outputs -- Export 24-band COG GeoTIFF, EPSG:3035 1 km centroid GeoPackage, and Apache Arrow Parquet per country ('1' = enabled, '0' = RDS/CSV only).",
+      "description": "Export Spatial Country Outputs -- Export stacked FLT4S COG GeoTIFFs, EPSG:3035 1 km GeoPackages, and Apache Arrow Parquets per country for cropland and pasture ('1' = enabled, '0' = RDS/CSV only).",
       "default": "1",
       "enum": [
         "1",
@@ -125,7 +131,7 @@
     "FORCE_PREP": {
       "type": "string",
       "title": "Force Re-preparation Steps",
-      "description": "Force Re-preparation Steps -- Optional comma-separated preparation step names to re-run even if outputs exist (e.g. 'EPIC_grass,faostat_accounts,eurostat_priors'). Leave empty to reuse prepared inputs. OPTIONAL: leave empty for empty/default.",
+      "description": "Force Re-preparation Steps -- Optional comma-separated preparation step names to re-run even if outputs exist (e.g. 'epic_grass,faostat_accounts,eurostat_priors'). Leave empty to reuse prepared inputs. OPTIONAL: leave empty for empty/default.",
       "default": ""
     },
     "NCORES": {
@@ -139,7 +145,7 @@
     "TRIAL": {
       "type": "string",
       "title": "Trial Verification Mode",
-      "description": "Trial Verification Mode -- When '1' (or when TASK='trial'), scopes run to YEARS='2018' and COUNTRIES='AT,NL,ES' (if COUNTRIES is 'all') for fast end-to-end verification.",
+      "description": "Trial Verification Mode -- When '1' (or when TASK='trial'), scopes run to YEARS='2018' and COUNTRIES='AT,NL,ES' (if COUNTRIES is 'all') across pasture, cropland, or all for fast end-to-end verification.",
       "default": "0",
       "enum": [
         "0",

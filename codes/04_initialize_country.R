@@ -1,84 +1,75 @@
-##### CODE 04: initialisation per country and year
+##### CODE 04: initialize country x year inputs and authoritative dictionaries
 
-#### Author: Michael Wögerer
-#### Date: Dec/2024
+curr_year  <- as.character(country_grid$year[JOB])
+curr_nuts0 <- as.character(country_grid$nuts0_id[JOB])
+c_row <- country_lookup[nuts0_id == curr_nuts0]
+if (nrow(c_row) != 1L) stop("[04_initialize_country] Unmapped nuts0_id: ", curr_nuts0)
+country_label   <- c_row$country_label[1L]
+faostat_country <- c_row$faostat_name[1L]
+globiom_region  <- c_row$globiom_region[1L]
 
+## Identify current year prior raster (match strictly by year)
+prior_candidates <- sort(list.files(prior_dir, full.names = TRUE))
+prior_candidates <- prior_candidates[!grepl("\\.(ovr|qml|aux|xml|yaml|json)$", prior_candidates)]
+prior_file <- prior_candidates[grepl(curr_year, basename(prior_candidates))]
+if (length(prior_file) != 1L) {
+  stop(sprintf("[04_initialize_country] Expected 1 prior raster for year %s in %s, found %d.",
+               curr_year, prior_dir, length(prior_file)))
+}
 
-#### current country and year
-
-
-  curr.year <- as.character(country_grid[JOB,"years"])
-  country <- as.character(country_grid[JOB,"countries"])
-  lama.reg <- as.character(country_grid[JOB,"lama.regs"])
-
-
-##### identify curr prior
-prior <- list.files(prior.path, full.names = TRUE)
-prior <- prior[grepl(curr.year,prior)]
-
-#### identify curr LUM map and LUMenergy map (prefers hosted iBIOM_Explorer 100m COG if available)
-lum_resolved <- if (exists("resolve_lum_raster", mode = "function")) {
-  resolve_lum_raster(curr.year, lum_dir = LUM.path, input_dir = INPUT_DIR, must_exist = FALSE)
-} else ""
-
+## Resolve 100 m LUM raster (prefers hosted iBIOM_Explorer COG via resolve_lum_raster)
+lum_resolved <- resolve_lum_raster(curr_year, lum_dir = lum_dir_resolved, input_dir = INPUT_DIR, must_exist = FALSE)
 if (nzchar(lum_resolved) && file.exists(lum_resolved)) {
-  LUM <- lum_resolved
+  lum_file <- lum_resolved
 } else {
-  LUM <- list.files(LUM.path, full.names = TRUE)
-  LUM <- LUM[grepl(curr.year, LUM)]
-  LUM <- LUM[!grepl("\\.(ovr|qml|aux|xml|yaml)$", LUM)]
+  lum_cands <- sort(list.files(lum_dir_resolved, full.names = TRUE))
+  lum_cands <- lum_cands[grepl(curr_year, basename(lum_cands)) & !grepl("\\.(ovr|qml|aux|xml|yaml|json)$", lum_cands)]
+  if (length(lum_cands) == 0L) stop("[04_initialize_country] Missing LUM raster for year ", curr_year)
+  lum_file <- lum_cands[1L]
+}
+check_file_hydrated(lum_file, check_magic = TRUE)
+
+if (grepl("^ibiom_LUM_europe_100m_", basename(lum_file))) {
+  lum_energy_file <- lum_file
+} else {
+  e_cands <- sort(list.files(lum_energy_dir, full.names = TRUE))
+  e_cands <- e_cands[grepl(curr_year, basename(e_cands)) & !grepl("\\.(ovr|qml|aux|xml|yaml|json)$", e_cands)]
+  lum_energy_file <- if (length(e_cands) > 0L) e_cands[1L] else ""
 }
 
-if (grepl("^ibiom_LUM_europe_100m_", basename(LUM[1]))) {
-  LUMenergy <- LUM[1]
-} else {
-  LUMenergy <- list.files(LUM.energy.path, full.names = TRUE)
-  LUMenergy <- LUMenergy[grepl(curr.year, LUMenergy)]
-  LUMenergy <- LUMenergy[!grepl("\\.(ovr|qml|aux|xml|yaml)$", LUMenergy)]
+## Locate 1 km EEA shapefile for current country (use faostat_country matching folder naming)
+eea_dirs <- sort(list.files(eea_dir, full.names = TRUE))
+eea_dir_match <- eea_dirs[grepl(faostat_country, basename(eea_dirs), fixed = TRUE)]
+if (length(eea_dir_match) == 0L && faostat_country != country_label) {
+  eea_dir_match <- eea_dirs[grepl(country_label, basename(eea_dirs), fixed = TRUE)]
 }
+if (length(eea_dir_match) != 1L) {
+  stop(sprintf("[04_initialize_country] Could not uniquely locate EEA folder for %s (%s) in %s",
+               curr_nuts0, faostat_country, eea_dir))
+}
+eea_shps <- list.files(eea_dir_match, pattern = "[.]shp$", full.names = TRUE)
+if (length(eea_shps) == 0L) stop("[04_initialize_country] No .shp file in ", eea_dir_match)
+eea_grid_file <- eea_shps[1L]
 
-#### identify curr EEA map
-EEA.grid <- list.files(EEA.path, full.names = TRUE)
-EEA.grid <- EEA.grid[grepl(country,EEA.grid)]
-EEA.grid <- list.files(EEA.grid, full.names = TRUE)
-EEA.grid <- EEA.grid[grepl(".shp",EEA.grid)]
+## Load EEA -> NUTS mapping
+eea_nuts <- standardize_spatial_keys(data.table::fread(eea_nuts_map_path))
+curr_eea_nuts <- eea_nuts[substr(nuts_id, 1L, nchar(curr_nuts0)) == curr_nuts0]
 
-# #### irrigation map
-# irrig.path <- list.files(file.path(INPUT_DIR, "irrigation/"), full.names = T)
-# irrig.path <- irrig.path[!grepl(".ovr",irrig.path)]
-# irrig.path <- irrig.path[!grepl(".qml",irrig.path)]
-# irrig.path <- irrig.path[!grepl(".aux",irrig.path)]
+## Load authoritative dictionaries
+crop_mapping <- data.table::fread(crop_mapping_csv_path)
+names(crop_mapping)[1L] <- "CAPRI"
 
-#### load mapping for country
-EEA_NUTS <- read.csv(file.path(mapping.path,"EEAref_LAMAnuts_mapping_oct17.csv"))
-length.curr.nuts <- nchar(lama.reg)
-curr.EEA_NUTS <- EEA_NUTS %>% filter(substr(NUTS_ID,1,length.curr.nuts)==lama.reg)
-
-### mapping of the priors
-crop_mapping <- read.csv(file.path(mapping.path,"CROP_mapping.csv"))
-colnames(crop_mapping)[1] <- "CAPRI"
-setDT(crop_mapping)
-
-##### irrigation mapping
-aqua_to_globiom <- tribble(
-  ~Item,                ~GLOBIOM,
-  "Wheat",              "Whea",
-  "Barley",             "Barl",
-  "Potatoes",           "Pota",
-  "Soybeans",           "Soya",
-  "Sugar beet",         "Sgbt",
-  "Sunflower",          "Sunf",
-  "Maize",              "Corn",
-  "Rice",               "Rice",
-  "Other cereals",      "Srgh",
-  "Other cereals",      "Mill",
-  "Other cereals",      "WRye",
-  "Leguminous crops",   "BeaD",
-  "Leguminous crops",   "ChkP",
-  "Other crops",        "Cass",
-  "Other crops",        "SwPo",
-  "Other crops",        "SugC",
-  "Cotton",             "Cott",
-  "Other crops",        "Rape",
-  "Other crops",        "Gnut"
+crop_lookup <- load_lookup_csv(
+  crop_lookup_csv,
+  req_cols = c("crop_code", "crop_label", "crop_group", "epic_alias", "is_residual"),
+  key_cols = "crop_code"
+)
+aquastat_crosswalk <- load_lookup_csv(
+  aquastat_crosswalk_csv,
+  req_cols = c("aquastat_item", "crop_code", "mapping_tier")
+)
+lum_crop_classes <- load_lookup_csv(
+  lum_crop_classes_csv,
+  req_cols = c("lum_class", "mgmt_class", "globiom_tech", "is_irrigated"),
+  key_cols = "mgmt_class"
 )

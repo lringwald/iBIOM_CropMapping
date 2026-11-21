@@ -1,211 +1,150 @@
-##### CODE 08: prepare area, production and irrigation targets (FAO or GLOBIOM, AQUASTAT)
+##### CODE 08: prepare national area, production and irrigation targets (FAO / GLOBIOM, AQUASTAT)
 
-#### Author: Michael Wögerer
-#### Date: 03/02/2025
-
-# 1. Dynamically build the named vector mapping dictionary from crop_mapping
-# We select unique pairs, drop any rows missing FAO or GLOBIOM info, and create a named vector
 fao_to_globiom <- crop_mapping %>%
-  distinct(FAO, GLOBIOM) %>%
-  filter(!is.na(FAO) & !is.na(GLOBIOM)) %>%
-  { setNames(.$GLOBIOM, .$FAO) }
+  dplyr::distinct(FAO, GLOBIOM) %>%
+  dplyr::filter(!is.na(FAO) & nzchar(FAO) & !is.na(GLOBIOM) & nzchar(GLOBIOM)) %>%
+  { stats::setNames(.$GLOBIOM, .$FAO) }
 
-
-# BUGFIX namings in the FAO output (also needed for AQUASTAT below, so defined for both target sources)
-country_map <- c(
+## Normalize FAOSTAT / AQUASTAT country name aliases to country_lookup$faostat_name
+fao_country_alias <- c(
   "United Kingdom of Great Britain and Northern Ireland" = "Great-Britain",
   "Netherlands (Kingdom of the)"                         = "Netherlands"
 )
 
-#### add GLOBIOM targets
-if(GLOBIOM_targets){
-GLOB.targets <- readRDS(GLOBIOM.target.path)
+if (isTRUE(GLOBIOM_targets)) {
+  check_file_hydrated(globiom_target_path, check_magic = TRUE)
+  glob_dt <- standardize_crop_columns(standardize_spatial_keys(readRDS(globiom_target_path)))
+  if ("BaseArea" %in% names(glob_dt) && !"base_area_ha" %in% names(glob_dt)) {
+    data.table::setnames(glob_dt, "BaseArea", "base_area_ha")
+  }
+  if ("production" %in% names(glob_dt) && !"production_t" %in% names(glob_dt)) {
+    data.table::setnames(glob_dt, "production", "production_t")
+  }
+  if ("SPECIES" %in% names(glob_dt) && !"crop_code" %in% names(glob_dt)) {
+    data.table::setnames(glob_dt, "SPECIES", "crop_code")
+  }
 
-GLOB.targets <- GLOB.targets %>% filter(substr(NUTS_ID,1,nchar(lama.reg))==lama.reg) %>% group_by(SPECIES) %>% summarise(BaseArea=sum(BaseArea), production=sum(production))
-GLOB.targets.area <- GLOB.targets %>% ungroup() %>% mutate(value=BaseArea/100, GLOBIOM=SPECIES)%>% dplyr::select(GLOBIOM, value)
-GLOB.targets.prod <- GLOB.targets %>% ungroup() %>% mutate(value=production/1000, GLOBIOM=SPECIES)%>% dplyr::select(GLOBIOM, value)
+  glob_sub <- glob_dt[substr(nuts_id, 1L, nchar(curr_nuts0)) == curr_nuts0, .(
+    base_area_ha = sum(as.numeric(base_area_ha), na.rm = TRUE),
+    production_t = sum(as.numeric(production_t), na.rm = TRUE)
+  ), by = crop_code]
 
-targets.area <- GLOB.targets.area
-targets.prod <- GLOB.targets.prod
+  targets_area <- dplyr::tibble(crop_code = as.character(glob_sub$crop_code), target_area_km2 = glob_sub$base_area_ha / 100)
+  targets_prod <- dplyr::tibble(crop_code = as.character(glob_sub$crop_code), target_prod_kt = glob_sub$production_t / 1000)
 } else {
+  check_file_hydrated(faostat_crop_targets_path, check_magic = TRUE)
+  fao_targets <- readRDS(faostat_crop_targets_path)
+  matches <- fao_targets$Area %in% names(fao_country_alias)
+  fao_targets$Area[matches] <- fao_country_alias[fao_targets$Area[matches]]
 
-FAO_targets <- readRDS(file.path(target.path, "faostat_avg_1998_2002.rds"))
+  targets_area <- fao_targets %>%
+    dplyr::filter(Area == faostat_country, Element == "Area harvested") %>%
+    dplyr::mutate(
+      crop_code       = as.character(fao_to_globiom[Item]),
+      target_area_km2 = as.numeric(Mean_Value) / 100
+    ) %>%
+    dplyr::filter(!is.na(crop_code), !is.na(target_area_km2)) %>%
+    dplyr::select(crop_code, target_area_km2)
 
-
-
-matches <- FAO_targets$Area %in% names(country_map)
-FAO_targets$Area[matches] <- country_map[FAO_targets$Area[matches]]
-
-
-
-
-
-targets.area <- FAO_targets %>%
-  filter(
-    Area == country,
-    Element == "Area harvested"
-  ) %>%
-  # Map names and apply the exact same area scaling factor
-  mutate(
-    GLOBIOM = fao_to_globiom[Item],
-    value = Mean_Value / 100
-  ) %>%
-  # Remove any crops that didn't have a mapping or resulted in NaN
-  filter(!is.na(GLOBIOM), !is.na(value)) %>%
-  # Match the exact column format of targets.area
-  dplyr::select(GLOBIOM, value)
-
-
-# 2. Process FAO targets for PRODUCTION
-targets.prod <- FAO_targets %>%
-  filter(
-    Area == country,
-    Element == "Production"
-  ) %>%
-  # Map names and apply the exact same production scaling factor
-  mutate(
-    GLOBIOM = fao_to_globiom[Item],
-    value = Mean_Value / 1000
-  ) %>%
-  # Handle missing mappings or NaN rows gracefully
-  filter(!is.na(GLOBIOM), !is.na(value)) %>%
-  # Match the exact column format of targets.prod
-  dplyr::select(GLOBIOM, value)
-
+  targets_prod <- fao_targets %>%
+    dplyr::filter(Area == faostat_country, Element == "Production") %>%
+    dplyr::mutate(
+      crop_code      = as.character(fao_to_globiom[Item]),
+      target_prod_kt = as.numeric(Mean_Value) / 1000
+    ) %>%
+    dplyr::filter(!is.na(crop_code), !is.na(target_prod_kt)) %>%
+    dplyr::select(crop_code, target_prod_kt)
 }
 
-### if yields not avialable make targets 0
-which_zero <- final_yields %>% group_by(GLOBIOM_abr) %>% summarise(sum_YLD=sum(YLD, na.rm=TRUE)) %>% na.omit()
-which_zero <- setdiff(targets.area$GLOBIOM, which_zero$GLOBIOM_abr)
+## Zero out targets for crops with zero/missing yield across the whole country
+which_zero <- final_yields %>%
+  dplyr::group_by(crop_code) %>%
+  dplyr::summarise(sum_yld = sum(yield_t_ha, na.rm = TRUE), .groups = "drop") %>%
+  stats::na.omit()
+zero_crops_yld <- setdiff(targets_area$crop_code, which_zero$crop_code)
 
-targets.area$value[targets.area$GLOBIOM %in% which_zero] <- 0
-targets.prod$value[targets.prod$GLOBIOM %in% which_zero] <- 0
+targets_area$target_area_km2[targets_area$crop_code %in% zero_crops_yld] <- 0
+targets_prod$target_prod_kt[targets_prod$crop_code %in% zero_crops_yld]   <- 0
 
-
-
-
-##### add priors for positive targets and avialable yields
-# Convert col_sums_temp to a named vector
-col_sums <- as.numeric(col_sums_temp[1, ])
+## Replace near-empty spatial priors for crops with positive targets
+col_sums <- as.numeric(col_sums_temp[1L, ])
 names(col_sums) <- colnames(col_sums_temp)
 
-# Crops that have a non-zero target but less than 1% of their target area
-to.correct <- targets.area %>%
-  filter(value > 0) %>%
-  filter(coalesce(col_sums[GLOBIOM], 0) < value / 100) %>%
-  pull(GLOBIOM)
+to_correct <- targets_area %>%
+  dplyr::filter(target_area_km2 > 0) %>%
+  dplyr::filter(dplyr::coalesce(col_sums[crop_code], 0) < target_area_km2 / 100) %>%
+  dplyr::pull(crop_code)
 
-
-
-jjj <- "Barl"
-#### prior check
-for(jjj in to.correct){
-  update.prior <- crop.area %>% left_join(final_yields %>% filter(GLOBIOM_abr==jjj) %>% group_by(CELLCODE) %>% summarise(YLD=mean(YLD, na.rm=T))) %>% mutate(new.pri=total_area*YLD) %>% dplyr::select(-NUTS_ID, -total_area, -YLD)
-  colnames(update.prior)[2] <- jjj
-  save.priors <- save.priors %>% dplyr::select(-any_of(jjj)) %>% left_join(update.prior)
+for (jjj in to_correct) {
+  mean_y <- final_yields %>%
+    dplyr::filter(crop_code == jjj) %>%
+    dplyr::group_by(grid_id) %>%
+    dplyr::summarise(yield_t_ha = mean(yield_t_ha, na.rm = TRUE), .groups = "drop")
+  update_prior <- crop_area %>%
+    dplyr::select(grid_id, area_km2) %>%
+    dplyr::left_join(mean_y, by = "grid_id") %>%
+    dplyr::mutate(new_pri = area_km2 * yield_t_ha) %>%
+    dplyr::select(grid_id, new_pri)
+  colnames(update_prior)[2L] <- jjj
+  save_priors <- save_priors %>%
+    dplyr::select(-dplyr::any_of(jjj)) %>%
+    dplyr::left_join(update_prior, by = "grid_id") %>%
+    data.table::as.data.table()
 }
 
-if(length(to.correct)!=0){
-  crop_cols <- setdiff(names(save.priors), "CELLCODE")
-
-  # Row-wise sum of the crop columns
-  save.priors[, total := rowSums(.SD), .SDcols = crop_cols]
-
-  # Rescale each crop column by the row total
-  save.priors[, (crop_cols) := lapply(.SD, function(x) x / total), .SDcols = crop_cols]
-
-  # Remove the temporary 'total' column
-  save.priors[, total := NULL]
+if (length(to_correct) > 0L) {
+  crop_cols_p <- setdiff(names(save_priors), "grid_id")
+  save_priors[, total := rowSums(.SD, na.rm = TRUE), .SDcols = crop_cols_p]
+  save_priors[total <= 0, OthAgr := 1]
+  save_priors[total <= 0, total := 1]
+  save_priors[, (crop_cols_p) := lapply(.SD, function(x) x / total), .SDcols = crop_cols_p]
+  save_priors[, total := NULL]
 }
 
+## AQUASTAT irrigation targets via checked-in aquastat_crop_crosswalk.csv (direct + aggregate tiers)
+check_file_hydrated(aquastat_irri_path, check_magic = FALSE)
+aqua_targets <- utils::read.csv(aquastat_irri_path, stringsAsFactors = FALSE)
+matches_aq <- aqua_targets$Area %in% names(fao_country_alias)
+aqua_targets$Area[matches_aq] <- fao_country_alias[aqua_targets$Area[matches_aq]]
 
+aqua_direct <- aquastat_crosswalk[mapping_tier == "direct", .(Item = aquastat_item, crop_code)]
+aqua_agg    <- aquastat_crosswalk[mapping_tier == "aggregate", .(Item = aquastat_item, crop_code)]
 
+reported_items <- aqua_targets %>%
+  dplyr::filter(Area == faostat_country, Value != 0) %>%
+  dplyr::mutate(Item = sub("Harvested irrigated temporary crop area: ", "", Variable)) %>%
+  dplyr::pull(Item)
 
+covered_crops <- aqua_direct %>%
+  dplyr::filter(Item %in% reported_items) %>%
+  dplyr::pull(crop_code)
 
-
-
-
-
-AQUA_targets <- read.csv(file.path(target.path, "AQUASTAT_irri.csv"))
-
-
-
-matches <- AQUA_targets$Area %in% names(country_map)
-AQUA_targets$Area[matches] <- country_map[AQUA_targets$Area[matches]]
-
-##### fix the mapping depending on availablity BEGINNING
-# Items reported for this country
-reported_items <- AQUA_targets %>%
-  filter(Area == country, Value!=0) %>%
-  mutate(Item = sub("Harvested irrigated temporary crop area: ", "", Variable)) %>%
-  pull(Item)
-
-# GLOBIOM crops already covered by reported individual items
-covered_globiom <- aqua_to_globiom %>%
-  filter(Item %in% reported_items) %>%
-  pull(GLOBIOM)
-
-# Mapping of aggregate groups
-aggregate_map <- tibble(
-  Item = c(
-    rep("Other cereals", 7),
-    rep("Leguminous crops", 3),
-    rep("Other crops", 9)
-  ),
-  GLOBIOM = c(
-    "Whea", "Barl", "Corn", "Mill", "Srgh", "Rice", "WRye",
-    "Soya", "BeaD", "ChkP",
-    "Pota", "Sgbt", "Sunf", "Rape", "Gnut",
-    "Cott", "SugC", "Cass", "SwPo"
-  )
-)
-
-# Add only crops that are not already covered individually
-aqua_to_globiom_use <- bind_rows(
-  aqua_to_globiom,
-  aggregate_map %>%
-    filter(!GLOBIOM %in% covered_globiom)
+aqua_map_use <- dplyr::bind_rows(
+  dplyr::as_tibble(aqua_direct),
+  dplyr::as_tibble(aqua_agg) %>% dplyr::filter(!crop_code %in% covered_crops)
 ) %>%
-  distinct(Item, GLOBIOM)
+  dplyr::distinct(Item, crop_code)
 
-##### fix the mapping depending on availablity END
-
-targets.irri <- AQUA_targets %>%
-  filter(Area == country) %>%
-  mutate(
-    Item = sub("Harvested irrigated temporary crop area: ", "", Variable),
-    value = Value * 10
+targets_irri <- aqua_targets %>%
+  dplyr::filter(Area == faostat_country) %>%
+  dplyr::mutate(
+    Item  = sub("Harvested irrigated temporary crop area: ", "", Variable),
+    value = as.numeric(Value) * 10
   ) %>%
-  left_join(aqua_to_globiom_use, by = "Item") %>%
-  left_join(
-    targets.area %>% rename(area.target = value),
-    by = "GLOBIOM"
-  ) %>%
-  filter(!is.na(GLOBIOM), !is.na(value), !is.na(area.target), area.target > 0) %>%
-  group_by(Item, Year) %>%
-  mutate(
-    share = case_when(
-      sum(area.target, na.rm = TRUE) > 0 ~
-        area.target / sum(area.target, na.rm = TRUE),
-      TRUE ~
-        1 / n()
+  dplyr::left_join(aqua_map_use, by = "Item") %>%
+  dplyr::left_join(targets_area %>% dplyr::select(crop_code, target_area_km2), by = "crop_code") %>%
+  dplyr::filter(!is.na(crop_code), !is.na(value), !is.na(target_area_km2), target_area_km2 > 0) %>%
+  dplyr::group_by(Item, Year) %>%
+  dplyr::mutate(
+    share = dplyr::case_when(
+      sum(target_area_km2, na.rm = TRUE) > 0 ~ target_area_km2 / sum(target_area_km2, na.rm = TRUE),
+      TRUE ~ 1 / dplyr::n()
     ),
     value = value * share
   ) %>%
-  ungroup() %>%
-  group_by(GLOBIOM) %>%
-  summarise(irri.area = mean(value, na.rm = TRUE), .groups = "drop")
-
-
-### targtet max 80% of total area
-targets.irri <- targets.irri %>%
-  left_join(
-    targets.area %>% rename(area.target = value),
-    by = "GLOBIOM"
-  ) %>%
-  mutate(
-    irri.area = pmin(irri.area, 0.8 * area.target)
-  ) %>%
-  select(GLOBIOM, irri.area)
-
-
+  dplyr::ungroup() %>%
+  dplyr::group_by(crop_code) %>%
+  dplyr::summarise(target_irri_km2 = mean(value, na.rm = TRUE), .groups = "drop") %>%
+  dplyr::left_join(targets_area %>% dplyr::select(crop_code, target_area_km2), by = "crop_code") %>%
+  dplyr::mutate(target_irri_km2 = pmin(target_irri_km2, 0.8 * target_area_km2)) %>%
+  dplyr::select(crop_code, target_irri_km2)

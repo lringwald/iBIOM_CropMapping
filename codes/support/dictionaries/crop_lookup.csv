@@ -1,0 +1,22 @@
+crop_code,crop_label,crop_group,epic_alias,is_residual
+Whea,Wheat,Wheat,,FALSE
+Barl,Barley,Barley,,FALSE
+WRye,Rye,Rye,Rye,FALSE
+Corn,Maize,Maize,,FALSE
+Mill,Millet,Other,,FALSE
+Srgh,Sorghum,Other,,FALSE
+Rice,Rice,Rice,,FALSE
+Soya,Soybean,Soy & pulses,,FALSE
+BeaD,Dry beans,Soy & pulses,,FALSE
+ChkP,Chickpea,Soy & pulses,,FALSE
+Gnut,Groundnut,Soy & pulses,,FALSE
+Pota,Potato,Potato,,FALSE
+Sgbt,Sugar beet,Sugar beet,SugB,FALSE
+Sunf,Sunflower,Sunflower,,FALSE
+Rape,Rapeseed,Rapeseed,,FALSE
+Cott,Cotton,Other,,FALSE
+SugC,Sugar cane,Other,,FALSE
+Cass,Cassava,Other,,FALSE
+SwPo,Sweet potato,Other,,FALSE
+OthAgr,Other agricultural land,Other agricultural land,,TRUE
+

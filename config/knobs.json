@@ -1,6 +1,6 @@
 {
   "_comment": [
-    "KNOB REGISTRY for iBIOM_CropMapping & Pasture-Livestock WKUBE Routine.",
+    "KNOB REGISTRY for iBIOM_CropMapping (Cropland + Pasture-Livestock) WKUBE Routine.",
     "Run `Rscript tools/gen_config.R` after editing this file to regenerate:",
     "  - config/knobs.generated.sh",
     "  - docs/routine_config.schema.json",
@@ -19,7 +19,7 @@
       "cli_flag": "--task",
       "label": "Workflow Task",
       "enum": ["trial", "pasture", "cropland", "all", "check"],
-      "desc": "Execution task: 'trial' runs P00_check_env.R + main_pasture.R for AT, NL, ES in 2018; 'pasture' runs the pasture & ruminant livestock downscaling pipeline; 'cropland' runs main.R; 'all' runs both pasture and cropland pipelines; 'check' runs P00_check_env.R only.",
+      "desc": "Execution task: 'trial' runs codes/pasture/p00_check_env.R + main_pasture.R for AT, NL, ES in 2018; 'pasture' runs the pasture & ruminant livestock downscaling pipeline; 'cropland' runs main.R; 'all' runs both pasture and cropland pipelines; 'check' runs codes/pasture/p00_check_env.R only.",
       "tasks": []
     },
     {
@@ -45,8 +45,8 @@
       "category": "scope",
       "cli_flag": "--countries",
       "label": "Country Subset (NUTS0)",
-      "desc": "Comma-separated NUTS0 country codes (e.g. 'AT,NL,ES'), or 'all' for all mapped EU countries (excluding CY which has 0 pixels). Trial mode defaults 'all' to 'AT,NL,ES'.",
-      "tasks": ["trial", "pasture", "all", "check"]
+      "desc": "Comma-separated NUTS0 country codes (e.g. 'AT,NL,ES'), or 'all' for all mapped EU countries (excluding CY which has 0 pasture pixels). Trial mode (TASK='trial' or TRIAL='1') defaults 'all' to 'AT,NL,ES'.",
+      "tasks": ["trial", "pasture", "cropland", "all", "check"]
     },
     {
       "name": "RESULT_TAG",
@@ -78,8 +78,8 @@
       "name": "WORK_DIR",
       "env": "WORK_DIR",
       "type": "string",
-      "default": "/mnt/wdrv/iBIOM_pasture_livestock",
-      "blank": "/mnt/wdrv/iBIOM_pasture_livestock",
+      "default": "/mnt/wdrv/iBIOM_CropMapping",
+      "blank": "/mnt/wdrv/iBIOM_CropMapping",
       "scope": "operational",
       "category": "paths",
       "cli_flag": "--work-dir",
@@ -97,8 +97,21 @@
       "category": "paths",
       "cli_flag": "--shared-input-dir",
       "label": "Shared Preprocessed Input Directory",
-      "desc": "Shared drive location holding prepared non-LUM input .rds artifacts (EPIC_grass_params.rds, FAOSTAT accounts, Eurostat priors, 1 km grid mapping).",
+      "desc": "Shared drive location holding prepared non-LUM input artifacts (EPIC_grass_params.parquet, FAOSTAT accounts, Eurostat priors, EEA/EPIC/GLOBIOM cropland tables, 1 km grid mapping).",
       "tasks": []
+    },
+    {
+      "name": "GAMS_PATH",
+      "env": "GAMS_PATH",
+      "type": "string",
+      "default": "",
+      "blank": "",
+      "scope": "operational",
+      "category": "paths",
+      "cli_flag": "--gams-path",
+      "label": "Optional GAMS Installation Path",
+      "desc": "Optional path to GAMS binary directory (needed only if re-building legacy GLOBIOM .gdx tables via prep_globiom_old_crops.R or prep_globiom_targets.R).",
+      "tasks": ["cropland", "all"]
     },
     {
       "name": "OUTPUT_DIR",
@@ -180,8 +193,8 @@
       "cli_flag": "--export-spatial",
       "label": "Export Spatial Country Outputs",
       "enum": ["1", "0"],
-      "desc": "Export 24-band COG GeoTIFF, EPSG:3035 1 km centroid GeoPackage, and Apache Arrow Parquet per country ('1' = enabled, '0' = RDS/CSV only).",
-      "tasks": ["trial", "pasture", "all"]
+      "desc": "Export stacked FLT4S COG GeoTIFFs, EPSG:3035 1 km GeoPackages, and Apache Arrow Parquets per country for cropland and pasture ('1' = enabled, '0' = RDS/CSV only).",
+      "tasks": ["trial", "pasture", "cropland", "all"]
     },
     {
       "name": "SKIP_EXISTING",
@@ -207,7 +220,7 @@
       "category": "execution",
       "cli_flag": "--force-prep",
       "label": "Force Re-preparation Steps",
-      "desc": "Optional comma-separated preparation step names to re-run even if outputs exist (e.g. 'EPIC_grass,faostat_accounts,eurostat_priors'). Leave empty to reuse prepared inputs.",
+      "desc": "Optional comma-separated preparation step names to re-run even if outputs exist (e.g. 'epic_grass,faostat_accounts,eurostat_priors'). Leave empty to reuse prepared inputs.",
       "tasks": ["trial", "pasture", "cropland", "all"]
     },
     {
@@ -236,9 +249,8 @@
       "cli_flag": "--trial",
       "label": "Trial Verification Mode",
       "enum": ["0", "1"],
-      "desc": "When '1' (or when TASK='trial'), scopes run to YEARS='2018' and COUNTRIES='AT,NL,ES' (if COUNTRIES is 'all') for fast end-to-end verification.",
+      "desc": "When '1' (or when TASK='trial'), scopes run to YEARS='2018' and COUNTRIES='AT,NL,ES' (if COUNTRIES is 'all') across pasture, cropland, or all for fast end-to-end verification.",
       "tasks": []
     }
   ]
 }
-

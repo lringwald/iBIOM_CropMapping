@@ -1,30 +1,28 @@
-##### CODE 02: prepare inputs — runs a support script only if its output does not exist yet
-##### To force a re-run, delete the output file or list the step in FORCE_PREP (user_config.R),
-##### e.g. FORCE_PREP <- c("GLOBIOM_old_crops")
-
-#### Author: Michael Wögerer
+##### CODE 02: prepare cropland inputs — runs support prep script only if output is missing or in FORCE_PREP
 
 if (!exists("FORCE_PREP")) FORCE_PREP <- character()
 
-# in dependency order: step name, support script, outputs it creates
 prep_steps <- list(
-  list(name = "country_grid",      script = "prep_country_grid.R",      out = country.grid.path),
-  list(name = "EPIC_map",          script = "prep_EPIC_map.R",          out = EPIC.map.path),
-  list(name = "SimU_CR_LU_map",    script = "prep_SimU_CR_LU_map.R",    out = SimU.map.path),
-  list(name = "EPIC_yields",       script = "prep_EPIC_yields.R",       out = EPIC.yields.path),
-  list(name = "EPIC_vars",         script = "prep_EPIC_vars.R",         out = EPIC.vars.path),
-  list(name = "GLOBIOM_old_crops", script = "prep_GLOBIOM_old_crops.R", out = c(GLOBIOM.yields.path, GLOBIOM.vars.path)),
-  if (GLOBIOM_targets)
-  list(name = "GLOBIOM_targets",   script = "prep_GLOBIOM_targets.R",   out = GLOBIOM.target.path)
+  list(name = "country_grid",      script = "prep_country_grid.R",      out = country_grid_path),
+  list(name = "epic_map",          script = "prep_epic_map.R",          out = epic_map_path),
+  list(name = "simu_cr_lu_map",    script = "prep_simu_cr_lu_map.R",    out = simu_map_path),
+  list(name = "epic_yields",       script = "prep_epic_yields.R",       out = epic_yields_path),
+  list(name = "epic_vars",         script = "prep_epic_vars.R",         out = epic_vars_path),
+  list(name = "globiom_old_crops", script = "prep_globiom_old_crops.R", out = c(globiom_yields_path, globiom_vars_path)),
+  if (isTRUE(GLOBIOM_targets)) {
+    list(name = "globiom_targets", script = "prep_globiom_targets.R",   out = globiom_target_path)
+  }
 )
 
 for (step in Filter(Negate(is.null), prep_steps)) {
   if (all(file.exists(step$out)) && !step$name %in% FORCE_PREP) next
 
   message(sprintf("▶ PREPARING %s (support/%s)...", step$name, step$script))
-  source(file.path("./codes/support", step$script), local = new.env())
+  source(file.path("./codes/support", step$script), local = new.env(parent = globalenv()))
   gc()
 
-  if (!all(file.exists(step$out))) stop("Preparation step '", step$name, "' did not create: ",
-                                         paste(step$out[!file.exists(step$out)], collapse = ", "))
+  if (!all(file.exists(step$out))) {
+    stop("Preparation step '", step$name, "' did not create: ",
+         paste(step$out[!file.exists(step$out)], collapse = ", "))
+  }
 }

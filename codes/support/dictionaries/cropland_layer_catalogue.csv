@@ -1,0 +1,8 @@
+layer_key,source_col,variable_type,value_semantics,unit,datatype,nodata,overview_resampling,scale_with_yield,crosswalk_epic,description
+area_ha,area_ha,extensive,area,ha,FLT4S,-9999,AVERAGE,FALSE,FALSE,Downscaled cropland area per crop x management class at 1 km (area_km2 * 100)
+yield_t_ha,yield_t_ha,intensive,rate,t/ha,FLT4S,-9999,AVERAGE,TRUE,FALSE,Production-reconciled crop yield per ha fresh matter
+n_fert_kg_ha,n_fert_kg_ha,intensive,rate,kg N/ha,FLT4S,-9999,AVERAGE,TRUE,FALSE,Scaled nitrogen fertilization rate per ha
+irri_water_mm,irri_water_mm,intensive,rate,mm,FLT4S,-9999,AVERAGE,TRUE,FALSE,Scaled annual irrigation water requirement (mm)
+soc_t_c_ha,soc_t_c_ha,intensive,stock,t C/ha,FLT4S,-9999,AVERAGE,FALSE,TRUE,Initial topsoil organic carbon stock per ha (unscaled by yield shifter)
+soc_flux_t_c_ha_yr,soc_flux_t_c_ha_yr,intensive,flux,t C/ha/yr,FLT4S,-9999,AVERAGE,TRUE,TRUE,Scaled 20-year mean annual change in topsoil organic carbon stock
+

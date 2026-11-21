@@ -1,0 +1,71 @@
+old_name,new_name,category,scope,status
+codes/07_load_EPIC.R,codes/07_load_epic.R,script,cropland,renamed_git_mv
+codes/15_aggregate_SimU_LU.R,codes/15_aggregate_simu_lu.R,script,cropland,renamed_git_mv
+codes/pasture/P00_check_env.R,codes/pasture/p00_check_env.R,script,pasture,renamed_git_mv
+codes/pasture/P02_prepare_pasture_inputs.R,codes/pasture/p02_prepare_pasture_inputs.R,script,pasture,renamed_git_mv
+codes/pasture/P03_load_shared_pasture.R,codes/pasture/p03_load_shared_pasture.R,script,pasture,renamed_git_mv
+codes/pasture/P04_initialize_country.R,codes/pasture/p04_initialize_country.R,script,pasture,renamed_git_mv
+codes/pasture/P05_prepare_pasture_startmap.R,codes/pasture/p05_prepare_pasture_startmap.R,script,pasture,renamed_git_mv
+codes/pasture/P07_load_EPIC_grass.R,codes/pasture/p07_load_epic_grass.R,script,pasture,renamed_git_mv
+codes/pasture/P09_livestock_disaggregation.R,codes/pasture/p09_livestock_disaggregation.R,script,pasture,renamed_git_mv
+codes/pasture/P10_milk_meat_production.R,codes/pasture/p10_milk_meat_production.R,script,pasture,renamed_git_mv
+codes/pasture/P11_emissions_accounting.R,codes/pasture/p11_emissions_accounting.R,script,pasture,renamed_git_mv
+codes/pasture/P12_country_outputs.R,codes/pasture/p12_country_outputs.R,script,pasture,renamed_git_mv
+codes/pasture/P13_summarise.R,codes/pasture/p13_summarise.R,script,pasture,renamed_git_mv
+codes/pasture/P13b_performance_checks.R,codes/pasture/p13b_performance_checks.R,script,pasture,renamed_git_mv
+codes/pasture/P14_plot_results.R,codes/pasture/p14_plot_results.R,script,pasture,renamed_git_mv
+codes/pasture/P15_aggregate_SimU_LU.R,codes/pasture/p15_aggregate_simu_lu.R,script,pasture,renamed_git_mv
+codes/pasture/P16_run_report.R,codes/pasture/p16_run_report.R,script,pasture,renamed_git_mv
+codes/support/prep_EPIC_grass.R,codes/support/prep_epic_grass.R,script,support,renamed_git_mv
+codes/support/prep_EPIC_map.R,codes/support/prep_epic_map.R,script,support,renamed_git_mv
+codes/support/prep_EPIC_vars.R,codes/support/prep_epic_vars.R,script,support,renamed_git_mv
+codes/support/prep_EPIC_yields.R,codes/support/prep_epic_yields.R,script,support,renamed_git_mv
+codes/support/prep_GLOBIOM_old_crops.R,codes/support/prep_globiom_old_crops.R,script,support,renamed_git_mv
+codes/support/prep_GLOBIOM_targets.R,codes/support/prep_globiom_targets.R,script,support,renamed_git_mv
+codes/support/prep_SimU_CR_LU_map.R,codes/support/prep_simu_cr_lu_map.R,script,support,renamed_git_mv
+codes/support/crop_crosswalk_EPIC.csv,codes/support/dictionaries/crop_crosswalk_epic.csv,file_path,dictionary,renamed_git_mv
+codes/support/pasture_params/lum_grass_classes.csv,codes/support/dictionaries/lum_grass_classes.csv,file_path,dictionary,renamed_git_mv
+codes/support/pasture_params/pasture_band_catalogue.csv,codes/support/dictionaries/pasture_band_catalogue.csv,file_path,dictionary,renamed_git_mv
+codes/support/pasture_params/pasture_reference_constants.csv,codes/support/dictionaries/pasture_reference_constants.csv,file_path,dictionary,renamed_git_mv
+(new single-source dictionary),codes/support/dictionaries/country_nuts0_lookup.csv,file_path,dictionary,created
+(new single-source dictionary),codes/support/dictionaries/crop_lookup.csv,file_path,dictionary,created
+(new single-source dictionary),codes/support/dictionaries/aquastat_crop_crosswalk.csv,file_path,dictionary,created
+(new single-source dictionary),codes/support/dictionaries/lum_crop_classes.csv,file_path,dictionary,created
+(new single-source dictionary),codes/support/dictionaries/storm_prior_bands.csv,file_path,dictionary,created
+(new single-source dictionary),codes/support/dictionaries/nuts2_2021_to_2016_crosswalk.csv,file_path,dictionary,created
+(new single-source dictionary),codes/support/dictionaries/cropland_layer_catalogue.csv,file_path,dictionary,created
+(extracted shared contract module),codes/support/fun_contracts.R,helper,shared,created
+downscalr/*,external/cascade-core (cascadecore::downscale),helper,solver,removed_phase1
+codes/legacy/*,(removed legacy solvers/scripts),script,legacy,removed_phase1
+CELLCODE / EEA_1kmID,grid_id,column,shared,standardized_internal_adapter
+EOFORIGIN / NOFORIGIN,x_laea_m / y_laea_m,column,shared,standardized_internal_adapter
+SimUID / simuID,simu_id,column,shared,standardized_internal_adapter
+NUTS0 / lama.reg / lama.regs / region,nuts0_id,column,shared,standardized_internal_adapter
+NUTS2,nuts2_id,column,shared,standardized_internal_adapter
+NUTS_ID,nuts_id,column,shared,standardized_internal_adapter
+LUM.class,lum_class,column,shared,standardized_internal_adapter
+years / countries,year / country_label,column,shared,standardized_internal_adapter
+GLOBIOM / GLOBIOM_abr / lu.to,crop_code,column,cropland,standardized_internal
+Scen,mgmt_class,column,cropland,standardized_internal
+YLD / YLDG,yield_t_ha,column,cropland,standardized_internal
+FTN,n_fert_kg_ha,column,cropland,standardized_internal
+IRGA,irri_water_mm,column,cropland,standardized_internal
+OCPD / OCPD.init,soc_t_c_ha,column,cropland,standardized_internal
+dOCPD,soc_flux_t_c_ha_yr,column,cropland,standardized_internal
+total_area / sum_value / OthAgr (wide value),area_km2 / oth_agr_km2,column,cropland,standardized_internal
+YLDF / OCPD / dOCPD / NFERT / FCO / RSDC (pasture),yldf_t_dm_ha / ocpd_t_c_ha / docpd_t_c_ha_yr / nfert_kg_ha / fco_kg_c_ha / rsdc_kg_c_ha,column,pasture,standardized_internal
+LSU_total / LSU / CO2_SOC_t / GHG_* / CH4_* / N2O_* / N_*,lsu_total / lsu / co2_soc_t / ghg_* / ch4_* / n2o_* / n_*,column,pasture,standardized_internal
+prior.path / target.path / eea.path / LUM.path / irri.path / country.grid.path,prior_dir / target_dir / eea_dir / lum_dir_resolved / irri_raster_path / country_grid_path,config_key,settings,standardized
+LUM.class (pasture_band_catalogue / lum_grass_classes),lum_class,label,pasture,standardized
+OUTPUT:<CC>_<year>_<tag>.rds,output/<tag>/cropland_<nuts0>_<year>_<tag>.rds,file_path,cropland_output,standardized
+OUTPUT:FAILED_<CC>_<year>_<tag>.rds,output/<tag>/FAILED_cropland_<nuts0>_<year>_<tag>.rds,file_path,cropland_output,standardized
+OUTPUT:<tag>_CDDS.RData,output/<tag>/aggregated/<tag>_cropland_aggregated.rds (+ 3 .parquet + .json),file_path,cropland_output,standardized
+OUTPUT:country_res/<tag>_<layer>_<CC>_results.{gpkg,tif},output/<tag>/country_res/<tag>_cropland_<layer>_1km_<nuts0>_<year>.{tif,gpkg} (+ 1km .parquet + .json),file_path,cropland_output,standardized
+OUTPUT:simu_res/<tag>_SimU_res.rds,output/<tag>/simu_res/<tag>_cropland_simu_globiom.rds (+ simu_summary & globiom_lu .parquet),file_path,cropland_output,standardized
+OUTPUT:report/<tag>_run_report.html,output/<tag>/report/<tag>_cropland_run_report.html (self_contained=FALSE),file_path,cropland_output,standardized
+OUTPUT:country_res/<tag>_pasture_<REG>_<YEAR>.{tif,gpkg,parquet},output/<tag>/country_res/<tag>_pasture_1km_<nuts0>_<year>.{tif,gpkg,parquet},file_path,pasture_output,standardized
+OUTPUT:aggregated/<tag>_pasture.rds,output/<tag>/aggregated/<tag>_pasture_aggregated.rds,file_path,pasture_output,standardized
+OUTPUT:simu_res/<tag>_SimU_res.rds (pasture),output/<tag>/simu_res/<tag>_pasture_simu_res.rds (+ simu_lum & simu_total .parquet),file_path,pasture_output,standardized
+OUTPUT:report/<tag>_run_report.html (pasture),output/<tag>/report/<tag>_pasture_run_report.html (self_contained=FALSE),file_path,pasture_output,standardized
+WORK_DIR:/mnt/wdrv/iBIOM_pasture_livestock,WORK_DIR:/mnt/wdrv/iBIOM_CropMapping,config_key,wkube,unified
+

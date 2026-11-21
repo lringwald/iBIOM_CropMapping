@@ -1,0 +1,34 @@
+nuts0_id,country_label,faostat_name,globiom_region,in_eu28_lum
+AT,Austria,Austria,Austria,TRUE
+BE,Belgium,Belgium,Belgium,TRUE
+BG,Bulgaria,Bulgaria,Bulgaria,TRUE
+CY,Cyprus,Cyprus,Cyprus,TRUE
+CZ,Czechia,Czechia,CzechRep,TRUE
+DE,Germany,Germany,Germany,TRUE
+DK,Denmark,Denmark,Denmark,TRUE
+EE,Estonia,Estonia,Estonia,TRUE
+EL,Greece,Greece,Greece,TRUE
+ES,Spain,Spain,Spain,TRUE
+FI,Finland,Finland,Finland,TRUE
+FR,France,France,France,TRUE
+HR,Croatia,Croatia,Croatia,TRUE
+HU,Hungary,Hungary,Hungary,TRUE
+IE,Ireland,Ireland,Ireland,TRUE
+IT,Italy,Italy,Italy,TRUE
+LT,Lithuania,Lithuania,Lithuania,TRUE
+LU,Luxembourg,Luxembourg,Luxembourg,TRUE
+LV,Latvia,Latvia,Latvia,TRUE
+MT,Malta,Malta,Malta,TRUE
+NL,Netherlands,Netherlands,Netherlands,TRUE
+PL,Poland,Poland,Poland,TRUE
+PT,Portugal,Portugal,Portugal,TRUE
+RO,Romania,Romania,Romania,TRUE
+SE,Sweden,Sweden,Sweden,TRUE
+SI,Slovenia,Slovenia,Slovenia,TRUE
+SK,Slovakia,Slovakia,Slovakia,TRUE
+UK,United Kingdom,Great-Britain,UK,TRUE
+TR,Turkey,Tyrkiye,Turkey,FALSE
+NO,Norway,Norway,Norway,FALSE
+MK,North Macedonia,North-Macedonia,Macedonia,FALSE
+AL,Albania,Albania,Albania,FALSE
+

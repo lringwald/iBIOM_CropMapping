@@ -1,0 +1,9 @@
+lum_class,mgmt_class,globiom_tech,is_irrigated,description
+2001,M1.rf,LI,FALSE,Very low-input rainfed cropland (LUM 2001)
+2002,M2.rf,LI,FALSE,Low-input rainfed cropland (LUM 2002)
+2003,M3.rf,HI,FALSE,Moderate-input rainfed cropland (LUM 2003; mapped to HI per upstream iBIOM_v2 convention)
+2004,M4.rf,HI,FALSE,High-input rainfed cropland (LUM 2004)
+2005,M5.rf,HI,FALSE,Very high-input rainfed cropland (LUM 2005)
+NA,M5.ir,IR,TRUE,Irrigated high-input cropland allocated from Bonn irrigation layer
+NA,OthAgr,OthAgr,FALSE,Residual non-target agricultural cropland
+
