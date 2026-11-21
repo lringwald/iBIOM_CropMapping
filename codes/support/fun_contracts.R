@@ -663,3 +663,7 @@ ensure_cascade_engine <- function(reload = FALSE) {
   invisible(info)
 }
 
+if (file.exists("codes/support/fun_spatial_mapping.R")) {
+  source("codes/support/fun_spatial_mapping.R")
+}
+

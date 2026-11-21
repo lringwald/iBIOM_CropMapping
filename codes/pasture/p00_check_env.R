@@ -72,7 +72,8 @@ all_ok <- check_path("EPIC grass REF Parquet", epic_grass_ref_pq_path, required 
 all_ok <- check_path("EPIC grass RDS", epic_grass_rds_path, required = FALSE) && all_ok
 all_ok <- check_path("EPIC Grassland YLDF", file.path(epic_grass_raw_dir, "YLDF"), required = need_raw_epic) && all_ok
 all_ok <- check_path("EPIC Grassland Ext", file.path(epic_grass_raw_dir, "Externalities"), required = need_raw_epic) && all_ok
-all_ok <- check_path("1km NUTS/SimU mapping", grid_1km_map_path, required = TRUE) && all_ok
+all_ok <- check_path("Master 1km mapping", master_spatial_map_pq_path, required = TRUE) && all_ok
+all_ok <- check_path("Master GLOBIOM xwalk", master_xwalk_globiom_pq_path, required = TRUE) && all_ok
 all_ok <- check_path("FAOSTAT accounts RDS", faostat_accounts_rds_path, required = FALSE) && all_ok
 all_ok <- check_path("Eurostat priors RDS", eurostat_priors_rds_path, required = FALSE) && all_ok
 all_ok <- check_path("Pasture target dir", pasture_target_dir, required = !(file.exists(faostat_accounts_rds_path) && file.exists(eurostat_priors_rds_path))) && all_ok

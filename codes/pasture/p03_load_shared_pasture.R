@@ -1,4 +1,6 @@
 ##### PASTURE p03: load shared inputs once before the country x year loop
+##### Uses unified 1 km master spatial mapping (ibiom_master_spatial_mapping_1km.parquet)
+##### linking 100 m <-> 1 km <-> EPIC SimUID + GLOBIOM SimUID + NUTS0..NUTS3.
 
 library(data.table)
 library(dplyr)
@@ -10,7 +12,6 @@ check_file_hydrated(faostat_accounts_pq_path, check_magic = TRUE)
 check_file_hydrated(eurostat_priors_lsk_pq_path, check_magic = TRUE)
 check_file_hydrated(eurostat_priors_milk_pq_path, check_magic = TRUE)
 check_file_hydrated(eurostat_priors_mfa_pq_path, check_magic = TRUE)
-check_file_hydrated(grid_1km_map_path, check_magic = TRUE)
 check_file_hydrated(pasture_band_catalogue_csv, check_magic = FALSE)
 
 country_lookup <- load_lookup_csv(
@@ -32,34 +33,7 @@ if (nrow(country_grid) == 0L) {
        paste(PASTURE_RUN_YEARS, collapse = ", "))
 }
 
-## Explicit exclusion of Cyprus (CY): 0 rows in one_km_to_lower_resolution_mapping_NUTS_2016_imputed.rds
-if ("CY" %in% country_grid$nuts0_id) {
-  cy_years <- unique(country_grid$year[country_grid$nuts0_id == "CY"])
-  for (cy_y in cy_years) {
-    manifest_fallbacks[[length(manifest_fallbacks) + 1L]] <- new_fallback_entry(
-      stage = "p03_load_shared", nuts0_id = "CY", year = cy_y,
-      kind = "excluded_country", requested = "CY in country_grid", used = "skipped",
-      affected_share = 1.0,
-      reason = "CY has 0 pixels in 1 km grid mapping and is excluded from FAOSTAT Europe bulk files"
-    )
-  }
-  message("  [p03] Excluding CY (0 pixels in 1 km grid mapping; logged in manifest).")
-  country_grid <- country_grid %>% dplyr::filter(nuts0_id != "CY")
-}
-
-if (!is.null(PASTURE_COUNTRIES) && length(PASTURE_COUNTRIES) > 0L) {
-  unknown_regs <- setdiff(PASTURE_COUNTRIES, unique(country_grid$nuts0_id))
-  if (length(unknown_regs) > 0L) {
-    stop("[p03] Unknown PASTURE_COUNTRIES codes: ", paste(unknown_regs, collapse = ", "))
-  }
-  country_grid <- country_grid %>% dplyr::filter(nuts0_id %in% PASTURE_COUNTRIES)
-}
-
-if (nrow(country_grid) == 0L) {
-  stop("[p03] Country grid is empty after filtering.")
-}
-
-## Load canonical Apache Parquet tables (with boundary normalization for any external/cached schemas)
+## Load canonical Apache Parquet tables
 EPIC_grass_params <- standardize_spatial_keys(arrow::read_parquet(epic_grass_pq_path))
 EPIC_simu_ref     <- standardize_spatial_keys(arrow::read_parquet(epic_grass_ref_pq_path))
 faostat_accounts  <- standardize_spatial_keys(arrow::read_parquet(faostat_accounts_pq_path))
@@ -78,20 +52,78 @@ band_catalogue    <- load_lookup_csv(
 )
 gwp_pair <- resolve_gwp(GWP_VERSION, pasture_constants)
 
-## Load 1 km master grid lookup and verify 1:1 grid_id uniqueness
-grid_1km_all <- as.data.table(readRDS(grid_1km_map_path))
-grid_1km_all <- grid_1km_all[, .(
-  pnt_id   = as.integer(PNTIDupdt),
-  simu_id  = as.integer(SimUID),
-  nuts0_id = as.character(NUTS0),
-  nuts2_id = as.character(NUTS2),
-  x_laea_m = floor(as.numeric(x) / 1000) * 1000,
-  y_laea_m = floor(as.numeric(y) / 1000) * 1000
-)]
-grid_1km_all[, grid_id := make_grid_id_1km(x_laea_m, y_laea_m)]
+## Exclude countries lacking FAOSTAT livestock accounts for requested years (e.g. CY if absent from FAOSTAT Europe bulk)
+avail_fao_pairs <- unique(faostat_accounts[, .(nuts0_id = as.character(nuts0_id), year = as.character(year))])
+keep_rows <- logical(nrow(country_grid))
+for (r_idx in seq_len(nrow(country_grid))) {
+  rn0 <- country_grid$nuts0_id[r_idx]
+  ryr <- country_grid$year[r_idx]
+  has_fao <- nrow(avail_fao_pairs[nuts0_id == rn0 & year == ryr]) > 0L
+  keep_rows[r_idx] <- has_fao
+  if (!has_fao) {
+    manifest_fallbacks[[length(manifest_fallbacks) + 1L]] <- new_fallback_entry(
+      stage = "p03_load_shared", nuts0_id = rn0, year = ryr,
+      kind = "excluded_country", requested = paste(rn0, "in country_grid"), used = "skipped",
+      affected_share = 1.0,
+      reason = "Country absent from FAOSTAT European bulk livestock accounts for requested year"
+    )
+    message(sprintf("  [p03] Excluding %s (%s): absent from FAOSTAT accounts (logged in manifest).", rn0, ryr))
+  }
+}
+country_grid <- country_grid[keep_rows, , drop = FALSE]
+
+if (!is.null(PASTURE_COUNTRIES) && length(PASTURE_COUNTRIES) > 0L) {
+  unknown_regs <- setdiff(PASTURE_COUNTRIES, unique(country_grid$nuts0_id))
+  if (length(unknown_regs) > 0L) {
+    stop("[p03] Unknown PASTURE_COUNTRIES codes: ", paste(unknown_regs, collapse = ", "))
+  }
+  country_grid <- country_grid %>% dplyr::filter(nuts0_id %in% PASTURE_COUNTRIES)
+}
+
+if (nrow(country_grid) == 0L) {
+  stop("[p03] Country grid is empty after filtering.")
+}
+
+## Load unified 1 km master spatial mapping (with fallback to legacy 2016 mapping if needed)
+use_unified_spatial_map <- (exists("master_spatial_map_pq_path") && file.exists(master_spatial_map_pq_path)) ||
+                           (exists("master_spatial_map_rds_path") && file.exists(master_spatial_map_rds_path))
+
+if (isTRUE(use_unified_spatial_map)) {
+  grid_1km_all <- load_master_spatial_mapping(
+    path_pq      = master_spatial_map_pq_path,
+    path_rds     = master_spatial_map_rds_path,
+    nuts0_filter = unique(country_grid$nuts0_id),
+    cols         = c(
+      "grid_id", "cell_1km_id", "inspire_1km_id", "eea_1km_id", "pnt_id",
+      "epic_simu_id", "epic_simu_id_imputed", "epic_simu_imputed",
+      "globiom_simu_id", "globiom_luid", "globiom_country",
+      "nuts0_id", "nuts1_id", "nuts2_id", "nuts3_id", "capri_nuts_id",
+      "x_laea_m", "y_laea_m"
+    )
+  )
+  ## Expose canonical EPIC simu_id as integer (using imputed fallback for coastal buffer cells)
+  grid_1km_all[, simu_id := data.table::fifelse(
+    !is.na(epic_simu_id),
+    as.integer(epic_simu_id),
+    as.integer(epic_simu_id_imputed)
+  )]
+} else {
+  check_file_hydrated(grid_1km_map_path, check_magic = TRUE)
+  grid_1km_all <- as.data.table(readRDS(grid_1km_map_path))
+  grid_1km_all <- grid_1km_all[, .(
+    pnt_id   = as.integer(PNTIDupdt),
+    simu_id  = as.integer(SimUID),
+    nuts0_id = as.character(NUTS0),
+    nuts2_id = as.character(NUTS2),
+    x_laea_m = floor(as.numeric(x) / 1000) * 1000,
+    y_laea_m = floor(as.numeric(y) / 1000) * 1000
+  )]
+  grid_1km_all[, grid_id := make_grid_id_1km(x_laea_m, y_laea_m)]
+}
+
 assert_contract(
   grid_1km_all, "p03/grid_1km_all",
-  req_cols = c("pnt_id", "simu_id", "nuts0_id", "nuts2_id", "x_laea_m", "y_laea_m", "grid_id"),
+  req_cols = c("simu_id", "nuts0_id", "nuts2_id", "x_laea_m", "y_laea_m", "grid_id"),
   key_cols = "grid_id"
 )
 
@@ -107,5 +139,8 @@ epic_eu_means <- EPIC_grass_params[, .(
   nfert_synth_est_kg_ha_eu = mean(nfert_synth_est_kg_ha, na.rm = TRUE)
 ), by = lum_class]
 
-message(sprintf("  [p03] Loaded %d 1 km grid cells, %d EPIC grass rows, %d country x year jobs.",
-                nrow(grid_1km_all), nrow(EPIC_grass_params), nrow(country_grid)))
+message(sprintf("  [p03] Loaded %s 1 km grid cells (unified=%s), %s EPIC grass rows, %d country x year jobs.",
+                format(nrow(grid_1km_all), big.mark = ","),
+                as.character(isTRUE(use_unified_spatial_map)),
+                format(nrow(EPIC_grass_params), big.mark = ","),
+                nrow(country_grid)))

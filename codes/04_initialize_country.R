@@ -37,23 +37,29 @@ if (grepl("^ibiom_LUM_europe_100m_", basename(lum_file))) {
   lum_energy_file <- if (length(e_cands) > 0L) e_cands[1L] else ""
 }
 
-## Locate 1 km EEA shapefile for current country (use faostat_country matching folder naming)
-eea_dirs <- sort(list.files(eea_dir, full.names = TRUE))
-eea_dir_match <- eea_dirs[grepl(faostat_country, basename(eea_dirs), fixed = TRUE)]
-if (length(eea_dir_match) == 0L && faostat_country != country_label) {
-  eea_dir_match <- eea_dirs[grepl(country_label, basename(eea_dirs), fixed = TRUE)]
-}
-if (length(eea_dir_match) != 1L) {
-  stop(sprintf("[04_initialize_country] Could not uniquely locate EEA folder for %s (%s) in %s",
-               curr_nuts0, faostat_country, eea_dir))
-}
-eea_shps <- list.files(eea_dir_match, pattern = "[.]shp$", full.names = TRUE)
-if (length(eea_shps) == 0L) stop("[04_initialize_country] No .shp file in ", eea_dir_match)
-eea_grid_file <- eea_shps[1L]
+## Slice country 1 km grid from unified master mapping (fallback to legacy shapefile if absent)
+curr_grid     <- NULL
+eea_grid_file <- NULL
+if (exists("master_grid_1km", inherits = TRUE) && !is.null(master_grid_1km)) {
+  curr_grid <- master_grid_1km[nuts0_id == curr_nuts0]
+  curr_eea_nuts <- curr_grid[, .(grid_id, nuts_id = nuts3_id, nuts2_id)]
+} else {
+  eea_dirs <- sort(list.files(eea_dir, full.names = TRUE))
+  eea_dir_match <- eea_dirs[grepl(faostat_country, basename(eea_dirs), fixed = TRUE)]
+  if (length(eea_dir_match) == 0L && faostat_country != country_label) {
+    eea_dir_match <- eea_dirs[grepl(country_label, basename(eea_dirs), fixed = TRUE)]
+  }
+  if (length(eea_dir_match) != 1L) {
+    stop(sprintf("[04_initialize_country] Could not uniquely locate EEA folder for %s (%s) in %s",
+                 curr_nuts0, faostat_country, eea_dir))
+  }
+  eea_shps <- list.files(eea_dir_match, pattern = "[.]shp$", full.names = TRUE)
+  if (length(eea_shps) == 0L) stop("[04_initialize_country] No .shp file in ", eea_dir_match)
+  eea_grid_file <- eea_shps[1L]
 
-## Load EEA -> NUTS mapping
-eea_nuts <- standardize_spatial_keys(data.table::fread(eea_nuts_map_path))
-curr_eea_nuts <- eea_nuts[substr(nuts_id, 1L, nchar(curr_nuts0)) == curr_nuts0]
+  eea_nuts <- standardize_spatial_keys(data.table::fread(eea_nuts_map_path))
+  curr_eea_nuts <- eea_nuts[substr(nuts_id, 1L, nchar(curr_nuts0)) == curr_nuts0]
+}
 
 ## Load authoritative dictionaries
 crop_mapping <- data.table::fread(crop_mapping_csv_path)

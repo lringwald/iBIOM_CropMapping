@@ -1,9 +1,15 @@
 ##### CODE 06: prepare cropland spatial priors from Storm CAPRI suitability raster
 
 prior_rast <- terra::rast(prior_file)
-pts <- sf::st_centroid(temp_eea)
-extraction <- terra::extract(prior_rast, terra::vect(pts))
-extraction$grid_id <- temp_eea$grid_id
+if (all(c("grid_id", "x_laea_m", "y_laea_m") %in% names(crop_area))) {
+  pts_dt <- unique(data.table::as.data.table(crop_area)[, .(grid_id, x_c = x_laea_m + 500, y_c = y_laea_m + 500)], by = "grid_id")
+  extraction <- terra::extract(prior_rast, as.matrix(pts_dt[, .(x_c, y_c)]))
+  extraction$grid_id <- pts_dt$grid_id
+} else {
+  pts <- sf::st_centroid(temp_eea)
+  extraction <- terra::extract(prior_rast, terra::vect(pts))
+  extraction$grid_id <- temp_eea$grid_id
+}
 extraction$ID <- NULL
 extraction <- data.table::as.data.table(extraction)[grid_id %in% unique_grid_ids]
 

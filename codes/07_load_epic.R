@@ -20,16 +20,26 @@ if (file.exists(epic_crop_mapping_r_path)) {
   ep_tbl <- unique(ep_tbl)
 }
 
-## Snap-matched 1 km cell -> SimU mapping for EPIC simulations
-eea_lookup <- unique(
-  standardize_spatial_keys(sf::st_drop_geometry(temp_eea))[, .(grid_id, x_laea_m, y_laea_m)],
-  by = "grid_id"
-)
-epic_mapping <- epic_mapping_all[
-  eea_lookup,
-  on = .(x_laea_m, y_laea_m),
-  nomatch = 0L
-][, .(grid_id = as.character(grid_id), simu_id = as.character(simu_id))]
+## 1 km cell -> EPIC SimUID mapping (unified master mapping or legacy shapefile fallback)
+if (exists("curr_grid", inherits = TRUE) && !is.null(curr_grid) && nrow(curr_grid) > 0L) {
+  epic_mapping <- unique(
+    curr_grid[, .(
+      grid_id = as.character(grid_id),
+      simu_id = as.character(data.table::fifelse(!is.na(epic_simu_id), epic_simu_id, epic_simu_id_imputed))
+    )][!is.na(simu_id)],
+    by = "grid_id"
+  )
+} else {
+  eea_lookup <- unique(
+    standardize_spatial_keys(sf::st_drop_geometry(temp_eea))[, .(grid_id, x_laea_m, y_laea_m)],
+    by = "grid_id"
+  )
+  epic_mapping <- epic_mapping_all[
+    eea_lookup,
+    on = .(x_laea_m, y_laea_m),
+    nomatch = 0L
+  ][, .(grid_id = as.character(grid_id), simu_id = as.character(simu_id))]
+}
 
 ## Helper to normalize external prepared EPIC / GLOBIOM tables cleanly
 normalize_epic_tbl <- function(path) {
@@ -87,13 +97,22 @@ final_yields_dt <- final_yields_dt[
   by = .(grid_id, mgmt_class, crop_code)
 ]
 
-## Spatial SimU polygon overlay (used for legacy GLOBIOM crops outside EPIC)
-simu_shp <- suppressWarnings(sf::st_crop(simu_shp_all, terra::ext(temp_eea)))
-sf::st_crs(simu_shp) <- sf::st_crs(temp_eea)
-simu_mapping <- sf::st_join(simu_shp, temp_eea, left = FALSE) |>
-  sf::st_drop_geometry() |>
-  standardize_spatial_keys()
-simu_mapping <- unique(simu_mapping[, .(grid_id = as.character(grid_id), simu_id = as.character(simu_id))])
+## GLOBIOM SimUID mapping (unified master mapping or legacy 5-arcmin shapefile fallback)
+if (exists("curr_grid", inherits = TRUE) && !is.null(curr_grid) && nrow(curr_grid) > 0L) {
+  simu_mapping <- unique(
+    curr_grid[
+      terra_globiom == TRUE & !is.na(globiom_simu_id),
+      .(grid_id = as.character(grid_id), simu_id = as.character(globiom_simu_id))
+    ]
+  )
+} else {
+  simu_shp <- suppressWarnings(sf::st_crop(simu_shp_all, terra::ext(temp_eea)))
+  sf::st_crs(simu_shp) <- sf::st_crs(temp_eea)
+  simu_mapping <- sf::st_join(simu_shp, temp_eea, left = FALSE) |>
+    sf::st_drop_geometry() |>
+    standardize_spatial_keys()
+  simu_mapping <- unique(simu_mapping[, .(grid_id = as.character(grid_id), simu_id = as.character(simu_id))])
+}
 
 ## Fallback yields for crops without EPIC coverage from legacy GLOBIOM table
 new_yield_avail <- unique(final_yields_dt$crop_code)

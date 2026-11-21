@@ -1,4 +1,4 @@
-##### PASTURE p15: aggregate 1 km results to simu_id (conservation-checked)
+##### PASTURE p15: aggregate 1 km results to EPIC simu_id and GLOBIOM SimU/LU (conservation-checked)
 
 library(data.table)
 
@@ -65,8 +65,38 @@ simu_path    <- file.path(simu_dir, sprintf("%s_pasture_simu_res.rds", PASTURE_R
 simu_lum_pq  <- file.path(simu_dir, sprintf("%s_pasture_simu_lum.parquet", PASTURE_RESULT_TAG))
 simu_tot_pq  <- file.path(simu_dir, sprintf("%s_pasture_simu_total.parquet", PASTURE_RESULT_TAG))
 
+## Also aggregate onto unified GLOBIOM SimUID / LUID units via ibiom_master_xwalk_1km_globiom.parquet
+globiom_simu_dt <- NULL
+globiom_pq <- file.path(simu_dir, sprintf("%s_pasture_globiom_simu.parquet", PASTURE_RESULT_TAG))
+if (exists("master_xwalk_globiom_pq_path", inherits = TRUE) &&
+    nzchar(master_xwalk_globiom_pq_path) &&
+    file.exists(master_xwalk_globiom_pq_path)) {
+  check_file_hydrated(master_xwalk_globiom_pq_path, check_magic = TRUE)
+  res_ids <- unique(as.character(lum_all$grid_id))
+  res_nuts0 <- unique(as.character(lum_all$nuts0_id))
+  xw_ds <- arrow::open_dataset(master_xwalk_globiom_pq_path)
+  xw_ds <- dplyr::select(xw_ds, grid_id, nuts0_id, globiom_simu_id, globiom_luid, globiom_country, area_share_of_1km_cell, terra_globiom)
+  xw_ds <- dplyr::filter(xw_ds, nuts0_id %in% res_nuts0)
+  xw <- data.table::as.data.table(dplyr::collect(xw_ds))[grid_id %in% res_ids]
+  xw[, nuts0_id := NULL]
+  gj <- merge(lum_all, xw, by = "grid_id", all.x = FALSE, allow.cartesian = TRUE)
+  gj <- gj[terra_globiom == TRUE & !is.na(globiom_simu_id)]
+  globiom_simu_dt <- gj[, .(
+    area_ha                 = sum(area_ha * area_share_of_1km_cell),
+    forage_dm_t             = sum(forage_dm_t * area_share_of_1km_cell),
+    lsu_total               = sum(lsu_allocated * area_share_of_1km_cell),
+    heads_total             = sum(heads_total * area_share_of_1km_cell),
+    milk_t                  = sum(milk_t * area_share_of_1km_cell),
+    meat_t                  = sum(meat_t * area_share_of_1km_cell),
+    ghg_livestock_co2e_t    = sum(ghg_livestock_co2e_t * area_share_of_1km_cell),
+    ghg_pasture_soil_co2e_t = sum(ghg_pasture_soil_co2e_t * area_share_of_1km_cell),
+    ghg_total_co2e_t        = sum(ghg_total_co2e_t * area_share_of_1km_cell)
+  ), by = .(nuts0_id, year, globiom_country, globiom_luid, globiom_simu_id)]
+  save_parquet_atomic(globiom_simu_dt, globiom_pq)
+}
+
 save_rds_atomic(
-  list(run_id = PASTURE_RESULT_TAG, simu_lum = simu_lum, simu_total = simu_total),
+  list(run_id = PASTURE_RESULT_TAG, simu_lum = simu_lum, simu_total = simu_total, globiom_simu = globiom_simu_dt),
   simu_path
 )
 save_parquet_atomic(simu_lum, simu_lum_pq)
@@ -87,4 +117,15 @@ write_output_sidecar(
   spatial_meta = list(crs_epsg = "EPSG:3035", unit_id = "simu_id", n_rows = nrow(simu_total)),
   manifest_path = manifest_rel
 )
-message(sprintf("  [p15] Saved SimU aggregation (%d simu_id rows) to %s (+ Parquet & JSON sidecars)", nrow(simu_total), simu_path))
+if (!is.null(globiom_simu_dt)) {
+  write_output_sidecar(
+    data_path = globiom_pq, product_name = "pasture_globiom_simu_parquet",
+    run_id = PASTURE_RESULT_TAG, year = yrs_str, domain = "pasture",
+    spatial_meta = list(crs_epsg = "EPSG:3035", unit_id = "globiom_simu_id", n_rows = nrow(globiom_simu_dt)),
+    manifest_path = manifest_rel
+  )
+}
+message(sprintf("  [p15] Saved SimU aggregation (%d EPIC simu_id rows%s) to %s (+ Parquet & JSON sidecars)",
+                nrow(simu_total),
+                if (!is.null(globiom_simu_dt)) sprintf(", %d GLOBIOM simu_id rows", nrow(globiom_simu_dt)) else "",
+                simu_path))

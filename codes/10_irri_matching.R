@@ -5,9 +5,15 @@ irri_rast <- terra::rast(irri_raster_path)
 irri_rast <- terra::crop(irri_rast, terra::ext(temp_eea))
 
 ## Extract raster values using cell centroids for aligned 1x1 km grids
-pts <- sf::st_centroid(temp_eea)
-temp_irri <- terra::extract(irri_rast, terra::vect(pts))
-temp_irri$grid_id <- temp_eea$grid_id
+if (all(c("grid_id", "x_laea_m", "y_laea_m") %in% names(crop_area))) {
+  pts_dt <- unique(data.table::as.data.table(crop_area)[, .(grid_id, x_c = x_laea_m + 500, y_c = y_laea_m + 500)], by = "grid_id")
+  temp_irri <- terra::extract(irri_rast, as.matrix(pts_dt[, .(x_c, y_c)]))
+  temp_irri$grid_id <- pts_dt$grid_id
+} else {
+  pts <- sf::st_centroid(temp_eea)
+  temp_irri <- terra::extract(irri_rast, terra::vect(pts))
+  temp_irri$grid_id <- temp_eea$grid_id
+}
 temp_irri$ID <- NULL
 temp_irri <- data.table::as.data.table(temp_irri)
 val_col <- setdiff(names(temp_irri), "grid_id")[1L]

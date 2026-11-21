@@ -68,4 +68,11 @@ OUTPUT:aggregated/<tag>_pasture.rds,output/<tag>/aggregated/<tag>_pasture_aggreg
 OUTPUT:simu_res/<tag>_SimU_res.rds (pasture),output/<tag>/simu_res/<tag>_pasture_simu_res.rds (+ simu_lum & simu_total .parquet),file_path,pasture_output,standardized
 OUTPUT:report/<tag>_run_report.html (pasture),output/<tag>/report/<tag>_pasture_run_report.html (self_contained=FALSE),file_path,pasture_output,standardized
 WORK_DIR:/mnt/wdrv/iBIOM_pasture_livestock,WORK_DIR:/mnt/wdrv/iBIOM_CropMapping,config_key,wkube,unified
+(multiple scattered spatial lookups: EEA_1km/*.shp / EEAref_LAMAnuts_mapping_oct17.csv / EUEPIC_SimUID_1k_updt.rds / one_km_to_lower_resolution_mapping_NUTS_2016_imputed.rds),input/mappings/ibiom_master_spatial_mapping_1km.parquet (+ .rds & .parquet.json),file_path,spatial_mapping,unified
+(CELLCODE_SimU_mapping.csv / SimU_CR_LU_map.rds / 5arcmin_simu_world_ETRS_1989_LAEA_wsimuID.shp),input/mappings/ibiom_master_xwalk_1km_globiom.parquet (+ .rds & .parquet.json),file_path,spatial_mapping,unified
+(new shared 100m<->1km<->multi-res spatial engine),codes/support/fun_spatial_mapping.R,helper,shared,created
+(new master mapping & crosswalk builder),codes/support/prep_master_spatial_mapping.R,script,support,created
+(ambiguous SimUID / simu_id across EPIC vs GLOBIOM),epic_simu_id / epic_simu_id_imputed / globiom_simu_id,column,spatial_mapping,disambiguated
+(new multi-resolution spatial export control),OUTPUT_RESOLUTION ("1km" / "100m" / "both"),config_key,shared,created
+OUTPUT:country_res/*_1km_* (optional 100m),output/<tag>/country_res/<tag>_{cropland|pasture}_{layer|}_100m_<nuts0>_<year>.{tif|parquet} (+ .json),file_path,spatial_output,created
 

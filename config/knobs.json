@@ -193,7 +193,21 @@
       "cli_flag": "--export-spatial",
       "label": "Export Spatial Country Outputs",
       "enum": ["1", "0"],
-      "desc": "Export stacked FLT4S COG GeoTIFFs, EPSG:3035 1 km GeoPackages, and Apache Arrow Parquets per country for cropland and pasture ('1' = enabled, '0' = RDS/CSV only).",
+      "desc": "Export stacked FLT4S COG GeoTIFFs, EPSG:3035 GeoPackages, and Apache Arrow Parquets per country for cropland and pasture ('1' = enabled, '0' = RDS/CSV only).",
+      "tasks": ["trial", "pasture", "cropland", "all"]
+    },
+    {
+      "name": "OUTPUT_RESOLUTION",
+      "env": "OUTPUT_RESOLUTION",
+      "type": "string",
+      "default": "1km",
+      "blank": "1km",
+      "scope": "model",
+      "category": "outputs",
+      "cli_flag": "--output-resolution",
+      "label": "Spatial Output Resolution",
+      "enum": ["1km", "100m", "both"],
+      "desc": "Output spatial resolution for country COGs and tabular Parquets ('1km', '100m', or 'both' = export both 1 km and 100 m).",
       "tasks": ["trial", "pasture", "cropland", "all"]
     },
     {

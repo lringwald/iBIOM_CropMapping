@@ -19,6 +19,7 @@ GLOBIOM_targets         <- FALSE
 lum_crop_map            <- c(seq(2001, 2005, 1))
 FORCE_PREP              <- character()
 SKIP_EXISTING           <- FALSE
+OUTPUT_RESOLUTION       <- "1km"         # "1km", "100m", or c("1km", "100m")
 EXPORT_CROPLAND_SPATIAL <- TRUE
 
 ##### PASTURE & RUMINANT LIVESTOCK CONFIGURATION #############################

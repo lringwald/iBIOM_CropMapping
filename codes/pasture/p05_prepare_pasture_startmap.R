@@ -1,36 +1,22 @@
-##### PASTURE p05: prepare pasture/grassland start areas from 100 m LUM raster on 1 km EEA grid
+##### PASTURE p05: prepare pasture/grassland start areas from 100 m LUM raster on unified 1 km EEA grid
 
 library(terra)
 library(data.table)
 
-lum_rast <- terra::rast(lum_file)
-country_ext <- terra::ext(
-  min(curr_grid$x_laea_m) - 1000,
-  max(curr_grid$x_laea_m) + 2000,
-  min(curr_grid$y_laea_m) - 1000,
-  max(curr_grid$y_laea_m) + 2000
+curr_pasture_pixels_100m <- NULL
+want_100m_past <- exists("OUTPUT_RESOLUTION", inherits = TRUE) && ("100m" %in% tolower(OUTPUT_RESOLUTION))
+
+lum_ext <- extract_country_lum_100m(
+  lum_file         = lum_file,
+  curr_grid_1km    = curr_grid,
+  keep_lum_classes = lum_grass_map,
+  aux_lum_classes  = c(26L, 4012L, 4013L, 40000L),
+  return_100m      = want_100m_past
 )
-lum_crop <- terra::crop(lum_rast, country_ext)
 
-lum_vals <- terra::values(lum_crop, mat = FALSE)
-lum_xy   <- terra::xyFromCell(lum_crop, seq_len(terra::ncell(lum_crop)))
-
-aux_idx <- which(!is.na(lum_vals) & lum_vals %in% c(26L, 4012L, 4013L, 40000L))
-unmanaged_grass_ha     <- 0
-heterogeneous_grass_ha <- 0
-leftover_grass_ha      <- 0
-if (length(aux_idx) > 0L) {
-  aux_dt <- data.table(
-    x_laea_m  = floor(lum_xy[aux_idx, 1] / 1000) * 1000,
-    y_laea_m  = floor(lum_xy[aux_idx, 2] / 1000) * 1000,
-    lum_class = as.integer(lum_vals[aux_idx])
-  )[curr_grid[, .(x_laea_m, y_laea_m)], on = .(x_laea_m, y_laea_m), nomatch = 0L]
-  unmanaged_grass_ha     <- as.numeric(aux_dt[lum_class == 26L, .N])
-  heterogeneous_grass_ha <- as.numeric(aux_dt[lum_class %in% c(4012L, 4013L), .N])
-  leftover_grass_ha      <- as.numeric(aux_dt[lum_class == 40000L, .N])
-  rm(aux_dt)
-}
-rm(aux_idx)
+unmanaged_grass_ha     <- as.numeric(lum_ext$aux_counts[["26"]])
+heterogeneous_grass_ha <- as.numeric(lum_ext$aux_counts[["4012"]]) + as.numeric(lum_ext$aux_counts[["4013"]])
+leftover_grass_ha      <- as.numeric(lum_ext$aux_counts[["40000"]])
 
 if (exists("curr_lum_source", inherits = TRUE)) {
   curr_lum_source$unmanaged_grass_ha     <- unmanaged_grass_ha
@@ -38,30 +24,19 @@ if (exists("curr_lum_source", inherits = TRUE)) {
   curr_lum_source$leftover_grass_ha      <- leftover_grass_ha
 }
 
-keep_idx <- which(!is.na(lum_vals) & lum_vals %in% lum_grass_map)
-if (length(keep_idx) == 0L) {
+if (nrow(lum_ext$agg_1km) == 0L) {
   stop(sprintf("[p05] Zero 100 m grassland pixels found for %s %s in LUM classes (%s).",
                curr_nuts0, curr_year, paste(lum_grass_map, collapse = ",")))
 }
 
-lum_dt <- data.table(
-  x_laea_m  = floor(lum_xy[keep_idx, 1] / 1000) * 1000,
-  y_laea_m  = floor(lum_xy[keep_idx, 2] / 1000) * 1000,
-  lum_class = as.integer(lum_vals[keep_idx])
+temp_pasture <- merge(
+  lum_ext$agg_1km,
+  curr_grid[, .(grid_id, simu_id, nuts2_id)],
+  by = "grid_id",
+  all.x = TRUE
 )
-rm(lum_rast, lum_crop, lum_vals, lum_xy, keep_idx)
-
-lum_dt <- lum_dt[
-  curr_grid[, .(grid_id, x_laea_m, y_laea_m, simu_id, nuts2_id)],
-  on = .(x_laea_m, y_laea_m),
-  nomatch = 0L
-]
-
-temp_pasture <- lum_dt[, .(
-  area_ha  = as.numeric(.N),
-  area_km2 = .N * 0.01
-), by = .(grid_id, x_laea_m, y_laea_m, simu_id, nuts2_id, lum_class)]
-rm(lum_dt)
+curr_pasture_pixels_100m <- lum_ext$pixels_100m
+rm(lum_ext)
 
 assert_contract(
   temp_pasture, sprintf("p05/%s_%s/temp_pasture", curr_nuts0, curr_year),

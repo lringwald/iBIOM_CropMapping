@@ -130,8 +130,10 @@ manifest <- list(
     CROPLAND_COUNTRIES      = CROPLAND_COUNTRIES,
     GLOBIOM_targets         = GLOBIOM_targets,
     lum_crop_map            = lum_crop_map,
+    OUTPUT_RESOLUTION       = OUTPUT_RESOLUTION,
     EXPORT_CROPLAND_SPATIAL = EXPORT_CROPLAND_SPATIAL
-  )
+  ),
+  spatial_mapping = if (exists("master_spatial_map_pq_path")) master_spatial_map_pq_path else NA_character_
 )
 save_rds_atomic(manifest, file.path(out_root, "cropland_run_manifest.rds"))
 if (requireNamespace("jsonlite", quietly = TRUE)) {

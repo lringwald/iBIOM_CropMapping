@@ -1,5 +1,6 @@
 ##### CODE 15: aggregate 1 km cropland results to SimU and GLOBIOM LU grid
-##### Preserves strict conservation & M3.rf -> HI mapping per lum_crop_classes.csv (no gdxrrw)
+##### Uses unified 1 km x GLOBIOM fractional crosswalk (ibiom_master_xwalk_1km_globiom.parquet)
+##### with transparent fallback to legacy CELLCODE_SimU_mapping.csv + SimU_CR_LU_map.rds in isolated fixtures.
 
 agg_path <- file.path("output", RESULT_TAG, "aggregated", sprintf("%s_cropland_aggregated.rds", RESULT_TAG))
 if (!file.exists(agg_path)) stop("[15_aggregate_simu_lu] Aggregated bundle not found: ", agg_path)
@@ -9,31 +10,113 @@ if (!identical(agg_res$run_id, RESULT_TAG)) stop("[15_aggregate_simu_lu] Run ID 
 country_lookup   <- load_lookup_csv(country_lookup_csv, req_cols = c("nuts0_id", "globiom_region", "in_eu28_lum"), key_cols = "nuts0_id")
 lum_crop_classes <- load_lookup_csv(lum_crop_classes_csv, req_cols = c("lum_class", "mgmt_class", "globiom_tech"), key_cols = "mgmt_class")
 
-check_file_hydrated(cell_simu_map_path, check_magic = FALSE)
-cropmap <- standardize_spatial_keys(data.table::fread(cell_simu_map_path))[, .(grid_id = as.character(grid_id), simu_id = as.character(simu_id))]
-res_ids <- unique(as.character(agg_res$final_alloc$grid_id))
-cropmap <- unique(cropmap[grid_id %in% res_ids])
-
 alloc_dt <- data.table::as.data.table(agg_res$final_alloc)[, grid_id := as.character(grid_id)]
 attr_vars <- intersect(c("yield_t_ha", extra_vars), names(alloc_dt))
 attr_w    <- paste0("w.", attr_vars)
+res_ids   <- unique(alloc_dt$grid_id)
 
-## Area-weighted sums of per-ha attributes through spatial aggregation
-simu_joined <- dplyr::as_tibble(alloc_dt) %>%
-  dplyr::left_join(dplyr::as_tibble(cropmap), by = "grid_id", relationship = "many-to-many") %>%
-  dplyr::mutate(
-    dplyr::across(dplyr::all_of(attr_vars), ~ ifelse(is.na(.x), 0, area_km2), .names = "w.{.col}"),
-    dplyr::across(dplyr::all_of(attr_vars), ~ dplyr::coalesce(.x * area_km2, 0))
-  ) %>%
-  dplyr::group_by(simu_id, mgmt_class, crop_code, year) %>%
-  dplyr::summarise(dplyr::across(c(area_km2, dplyr::all_of(attr_vars), dplyr::all_of(attr_w)), sum), .groups = "drop")
+use_unified_xwalk <- exists("master_xwalk_globiom_pq_path", inherits = TRUE) &&
+                     nzchar(master_xwalk_globiom_pq_path) &&
+                     file.exists(master_xwalk_globiom_pq_path) &&
+                     !(exists("PREFER_LEGACY_SIMU_XWALK", inherits = TRUE) && isTRUE(PREFER_LEGACY_SIMU_XWALK))
 
-## Conservation check against mapped grid cells in final_alloc
-mapped_alloc_km2 <- sum(alloc_dt[grid_id %in% unique(cropmap$grid_id)]$area_km2, na.rm = TRUE)
-simu_alloc_km2   <- sum(simu_joined[!is.na(simu_joined$simu_id), ]$area_km2, na.rm = TRUE)
-if (mapped_alloc_km2 > 0 && abs(simu_alloc_km2 - mapped_alloc_km2) > 1e-6 * mapped_alloc_km2) {
-  stop(sprintf("[15_aggregate_simu_lu] Area conservation failed on SimU mapping: simu=%.6f km2 vs mapped=%.6f km2",
-               simu_alloc_km2, mapped_alloc_km2))
+eu28_globiom_regions <- as.character(country_lookup[in_eu28_lum == TRUE]$globiom_region)
+tech_map <- dplyr::as_tibble(lum_crop_classes[, .(mgmt_class, ALLTECH = globiom_tech)])
+
+if (isTRUE(use_unified_xwalk)) {
+  check_file_hydrated(master_xwalk_globiom_pq_path, check_magic = TRUE)
+  xw_ds <- arrow::open_dataset(master_xwalk_globiom_pq_path)
+  xw_ds <- dplyr::select(xw_ds, grid_id, nuts0_id, globiom_simu_id, area_share_of_1km_cell, globiom_country, globiom_luid, globiom_altitude, globiom_slope, globiom_soil, terra_globiom)
+  if ("nuts0_id" %in% names(alloc_dt)) {
+    res_nuts0 <- unique(as.character(alloc_dt$nuts0_id))
+    xw_ds <- dplyr::filter(xw_ds, nuts0_id %in% res_nuts0)
+  }
+  xwalk <- data.table::as.data.table(dplyr::collect(xw_ds))[grid_id %in% res_ids]
+
+  ## Conservation check across 1 km cells present in xwalk
+  xw_joined <- merge(
+    alloc_dt,
+    xwalk,
+    by = "grid_id",
+    all.x = FALSE,
+    allow.cartesian = TRUE
+  )
+  xw_joined[, area_km2 := area_km2 * area_share_of_1km_cell]
+  for (v in attr_vars) {
+    val_vec <- as.numeric(xw_joined[[v]])
+    xw_joined[, (paste0("w.", v)) := ifelse(is.na(val_vec), 0, area_km2)]
+    xw_joined[, (v) := ifelse(is.na(val_vec), 0, val_vec * area_km2)]
+  }
+
+  simu_joined <- xw_joined[
+    terra_globiom == TRUE & !is.na(globiom_simu_id),
+    c(.(area_km2 = sum(area_km2)), lapply(.SD, sum)),
+    by = .(simu_id = as.character(globiom_simu_id), mgmt_class, crop_code, year),
+    .SDcols = c(attr_vars, attr_w)
+  ]
+
+  mapped_ids       <- unique(xwalk[terra_globiom == TRUE & !is.na(globiom_simu_id)]$grid_id)
+  mapped_alloc_km2 <- sum(alloc_dt[grid_id %in% mapped_ids]$area_km2, na.rm = TRUE)
+  simu_alloc_km2   <- sum(simu_joined$area_km2, na.rm = TRUE)
+  if (mapped_alloc_km2 > 0 && abs(simu_alloc_km2 - mapped_alloc_km2) > 1e-5 * mapped_alloc_km2) {
+    stop(sprintf("[15_aggregate_simu_lu] Area conservation failed on unified GLOBIOM xwalk: simu=%.6f km2 vs mapped=%.6f km2",
+                 simu_alloc_km2, mapped_alloc_km2))
+  }
+
+  luid_raw <- xw_joined[
+    terra_globiom == TRUE & !is.na(globiom_country) & globiom_country %in% eu28_globiom_regions
+  ]
+  luid_raw <- merge(luid_raw, data.table::as.data.table(tech_map), by = "mgmt_class", all.x = TRUE)
+  luid_raw[is.na(ALLTECH), ALLTECH := as.character(mgmt_class)]
+
+  luid_res <- luid_raw[
+    ,
+    c(.(area_km2 = sum(area_km2)), lapply(.SD, sum)),
+    by = .(ANYREGION = as.character(globiom_country), AllColRow = as.character(globiom_luid),
+           AltiClass = as.character(globiom_altitude), SlpClass = as.character(globiom_slope),
+           SoilClass = as.character(globiom_soil), crop_code, ALLTECH),
+    .SDcols = c(attr_vars, attr_w)
+  ] %>% dplyr::as_tibble()
+} else {
+  check_file_hydrated(cell_simu_map_path, check_magic = FALSE)
+  cropmap <- standardize_spatial_keys(data.table::fread(cell_simu_map_path))[, .(grid_id = as.character(grid_id), simu_id = as.character(simu_id))]
+  cropmap <- unique(cropmap[grid_id %in% res_ids])
+
+  ## Area-weighted sums of per-ha attributes through spatial aggregation
+  simu_joined <- dplyr::as_tibble(alloc_dt) %>%
+    dplyr::left_join(dplyr::as_tibble(cropmap), by = "grid_id", relationship = "many-to-many") %>%
+    dplyr::mutate(
+      dplyr::across(dplyr::all_of(attr_vars), ~ ifelse(is.na(.x), 0, area_km2), .names = "w.{.col}"),
+      dplyr::across(dplyr::all_of(attr_vars), ~ dplyr::coalesce(.x * area_km2, 0))
+    ) %>%
+    dplyr::group_by(simu_id, mgmt_class, crop_code, year) %>%
+    dplyr::summarise(dplyr::across(c(area_km2, dplyr::all_of(attr_vars), dplyr::all_of(attr_w)), sum), .groups = "drop")
+
+  ## Conservation check against mapped grid cells in final_alloc
+  mapped_alloc_km2 <- sum(alloc_dt[grid_id %in% unique(cropmap$grid_id)]$area_km2, na.rm = TRUE)
+  simu_alloc_km2   <- sum(simu_joined[!is.na(simu_joined$simu_id), ]$area_km2, na.rm = TRUE)
+  if (mapped_alloc_km2 > 0 && abs(simu_alloc_km2 - mapped_alloc_km2) > 1e-6 * mapped_alloc_km2) {
+    stop(sprintf("[15_aggregate_simu_lu] Area conservation failed on SimU mapping: simu=%.6f km2 vs mapped=%.6f km2",
+                 simu_alloc_km2, mapped_alloc_km2))
+  }
+
+  ## Aggregate further to GLOBIOM LU units (ALLCOLROW, AltiClass, SlpClass, SoilClass)
+  check_file_hydrated(simu_map_path, check_magic = TRUE)
+  full_map <- readRDS(simu_map_path) %>%
+    dplyr::rename(AllColRow = ALLCOLROW, ANYREGION = ALLCOUNTRY, AEZCLASS = AezClass) %>%
+    dplyr::select(-dplyr::any_of("ColRow30")) %>%
+    standardize_spatial_keys() %>%
+    dplyr::as_tibble() %>%
+    dplyr::mutate(simu_id = as.character(simu_id))
+
+  luid_res <- dplyr::as_tibble(simu_joined) %>%
+    dplyr::filter(!is.na(simu_id)) %>%
+    dplyr::left_join(full_map, by = "simu_id") %>%
+    dplyr::filter(!is.na(ANYREGION), ANYREGION %in% eu28_globiom_regions) %>%
+    dplyr::left_join(tech_map, by = "mgmt_class") %>%
+    dplyr::mutate(ALLTECH = dplyr::coalesce(ALLTECH, as.character(mgmt_class))) %>%
+    dplyr::group_by(ANYREGION, AllColRow, AltiClass, SlpClass, SoilClass, crop_code, ALLTECH) %>%
+    dplyr::summarise(dplyr::across(c(area_km2, dplyr::all_of(attr_vars), dplyr::all_of(attr_w)), sum), .groups = "drop")
 }
 
 ## Canonical SimU summary table (before GLOBIOM LU aggregation & boundary rename)
@@ -44,27 +127,6 @@ for (v in attr_vars) {
 }
 simu_summary[, area_ha := area_km2 * 100]
 simu_summary[, (attr_w) := NULL]
-
-## Aggregate further to GLOBIOM LU units (ALLCOLROW, AltiClass, SlpClass, SoilClass)
-check_file_hydrated(simu_map_path, check_magic = TRUE)
-full_map <- readRDS(simu_map_path) %>%
-  dplyr::rename(AllColRow = ALLCOLROW, ANYREGION = ALLCOUNTRY, AEZCLASS = AezClass) %>%
-  dplyr::select(-dplyr::any_of("ColRow30")) %>%
-  standardize_spatial_keys() %>%
-  dplyr::as_tibble() %>%
-  dplyr::mutate(simu_id = as.character(simu_id))
-
-eu28_globiom_regions <- as.character(country_lookup[in_eu28_lum == TRUE]$globiom_region)
-tech_map <- dplyr::as_tibble(lum_crop_classes[, .(mgmt_class, ALLTECH = globiom_tech)])
-
-luid_res <- dplyr::as_tibble(simu_joined) %>%
-  dplyr::filter(!is.na(simu_id)) %>%
-  dplyr::left_join(full_map, by = "simu_id") %>%
-  dplyr::filter(!is.na(ANYREGION), ANYREGION %in% eu28_globiom_regions) %>%
-  dplyr::left_join(tech_map, by = "mgmt_class") %>%
-  dplyr::mutate(ALLTECH = dplyr::coalesce(ALLTECH, as.character(mgmt_class))) %>%
-  dplyr::group_by(ANYREGION, AllColRow, AltiClass, SlpClass, SoilClass, crop_code, ALLTECH) %>%
-  dplyr::summarise(dplyr::across(c(area_km2, dplyr::all_of(attr_vars), dplyr::all_of(attr_w)), sum), .groups = "drop")
 
 for (v in attr_vars) {
   wcol <- paste0("w.", v)

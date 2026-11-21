@@ -52,8 +52,17 @@ do
   copy_if_present "$f" "$DEST_ROOT/EPIC/$(basename "$f")"
 done
 
-copy_if_present "input/mappings/one_km_to_lower_resolution_mapping_NUTS_2016_imputed.rds" \
-  "$DEST_ROOT/mappings/one_km_to_lower_resolution_mapping_NUTS_2016_imputed.rds"
+for f in \
+  input/mappings/ibiom_master_spatial_mapping_1km.parquet \
+  input/mappings/ibiom_master_spatial_mapping_1km.parquet.json \
+  input/mappings/ibiom_master_spatial_mapping_1km.rds \
+  input/mappings/ibiom_master_xwalk_1km_globiom.parquet \
+  input/mappings/ibiom_master_xwalk_1km_globiom.parquet.json \
+  input/mappings/ibiom_master_xwalk_1km_globiom.rds \
+  input/mappings/one_km_to_lower_resolution_mapping_NUTS_2016_imputed.rds
+do
+  copy_if_present "$f" "$DEST_ROOT/mappings/$(basename "$f")"
+done
 
 for f in \
   input/targets/pasture/faostat_national_accounts.rds \

@@ -42,6 +42,11 @@ if (file.exists(faostat_accounts_pq_path) && !has_cols_pq(faostat_accounts_pq_pa
 
 pasture_prep_steps <- list(
   list(
+    name   = "master_spatial_mapping",
+    script = "prep_master_spatial_mapping.R",
+    out    = c(master_spatial_map_pq_path, master_xwalk_globiom_pq_path)
+  ),
+  list(
     name   = "country_grid",
     script = "prep_country_grid.R",
     out    = country_grid_path

@@ -18,6 +18,16 @@ if (!exists("GAMS_PATH") || is.null(GAMS_PATH)) {
 if (!exists("CROPLAND_COUNTRIES")) CROPLAND_COUNTRIES <- NULL
 if (!exists("EXPORT_CROPLAND_SPATIAL")) EXPORT_CROPLAND_SPATIAL <- TRUE
 if (!exists("PASTURE_COUNTRIES")) PASTURE_COUNTRIES <- NULL
+if (!exists("OUTPUT_RESOLUTION") || is.null(OUTPUT_RESOLUTION) || !length(OUTPUT_RESOLUTION) ||
+    (length(OUTPUT_RESOLUTION) == 1L && !nzchar(OUTPUT_RESOLUTION))) {
+  OUTPUT_RESOLUTION <- Sys.getenv("OUTPUT_RESOLUTION", "1km")
+}
+OUTPUT_RESOLUTION <- trimws(unlist(strsplit(as.character(OUTPUT_RESOLUTION), ",")))
+if (any(tolower(OUTPUT_RESOLUTION) %in% c("both", "all"))) {
+  OUTPUT_RESOLUTION <- c("1km", "100m")
+}
+OUTPUT_RESOLUTION <- unique(tolower(OUTPUT_RESOLUTION[nzchar(OUTPUT_RESOLUTION)]))
+if (length(OUTPUT_RESOLUTION) == 0L) OUTPUT_RESOLUTION <- "1km"
 
 ## Canonical multi-root data directories (no hardcoded user home/C:/ paths)
 prior_dir       <- resolve_input_path("priors/new", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
@@ -55,8 +65,12 @@ globiom_vars_path          <- resolve_input_path("EPIC/cropvarsOLD_GLOBIOM.rds",
 globiom_target_path        <- file.path(target_dir, "croptargets_GLOBIOM.rds")
 faostat_crop_targets_path  <- file.path(target_dir, "faostat_avg_1998_2002.rds")
 aquastat_irri_path         <- file.path(target_dir, "AQUASTAT_irri.csv")
-eea_nuts_map_path          <- file.path(mapping_dir, "EEAref_LAMAnuts_mapping_oct17.csv")
-cell_simu_map_path         <- file.path(mapping_dir, "CELLCODE_SimU_mapping.csv")
+eea_nuts_map_path           <- file.path(mapping_dir, "EEAref_LAMAnuts_mapping_oct17.csv")
+cell_simu_map_path          <- file.path(mapping_dir, "CELLCODE_SimU_mapping.csv")
+master_spatial_map_pq_path  <- resolve_input_path("mappings/ibiom_master_spatial_mapping_1km.parquet", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
+master_spatial_map_rds_path <- resolve_input_path("mappings/ibiom_master_spatial_mapping_1km.rds", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
+master_xwalk_globiom_pq_path  <- resolve_input_path("mappings/ibiom_master_xwalk_1km_globiom.parquet", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
+master_xwalk_globiom_rds_path <- resolve_input_path("mappings/ibiom_master_xwalk_1km_globiom.rds", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
 crop_mapping_csv_path      <- file.path(mapping_dir, "CROP_mapping.csv")
 epic_crop_mapping_r_path   <- file.path(mapping_dir, "FAO_eurostat_EPIC_GLOBIOM_crop_mapping.R")
 epic_dm_content_path       <- resolve_input_path("EPIC/DM_content.csv", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
@@ -86,7 +100,7 @@ epic_grass_rds_path          <- resolve_input_path("EPIC/EPIC_grass_params.rds",
 epic_grass_pq_path           <- resolve_input_path("EPIC/EPIC_grass_params.parquet", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
 epic_grass_ref_rds_path      <- resolve_input_path("EPIC/EPIC_grass_simu_ref.rds", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
 epic_grass_ref_pq_path       <- resolve_input_path("EPIC/EPIC_grass_simu_ref.parquet", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
-grid_1km_map_path            <- resolve_input_path("mappings/one_km_to_lower_resolution_mapping_NUTS_2016_imputed.rds", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
+grid_1km_map_path            <- if (file.exists(master_spatial_map_pq_path)) master_spatial_map_pq_path else resolve_input_path("mappings/one_km_to_lower_resolution_mapping_NUTS_2016_imputed.rds", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
 pasture_target_dir           <- resolve_input_path("targets/pasture", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
 faostat_raw_dir              <- resolve_input_path("targets/pasture/faostat_raw", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)
 faostat_accounts_rds_path    <- resolve_input_path("targets/pasture/faostat_national_accounts.rds", input_dir = INPUT_DIR, shared_input_dir = SHARED_INPUT_DIR)

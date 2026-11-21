@@ -122,6 +122,7 @@ manifest <- list(
     FAOSTAT_EMISSION_SOURCE     = FAOSTAT_EMISSION_SOURCE,
     USE_EUROSTAT_PRIORS         = USE_EUROSTAT_PRIORS,
     GWP_VERSION                 = GWP_VERSION,
+    OUTPUT_RESOLUTION           = OUTPUT_RESOLUTION,
     EXPORT_PASTURE_SPATIAL      = EXPORT_PASTURE_SPATIAL
   ),
   input_md5 = unname(tools::md5sum(c(

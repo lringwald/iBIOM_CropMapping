@@ -91,95 +91,179 @@ if (length(missing_bands) > 0L) {
 manifest_rel <- file.path("output", PASTURE_RESULT_TAG, "pasture_run_manifest.json")
 out_band_cat <- file.path("output", PASTURE_RESULT_TAG, "pasture_band_catalogue.csv")
 if (!file.exists(out_band_cat)) file.copy(pasture_band_catalogue_csv, out_band_cat, overwrite = TRUE)
+out_res_past <- if (exists("OUTPUT_RESOLUTION", inherits = TRUE)) tolower(OUTPUT_RESOLUTION) else "1km"
 
 if (isTRUE(EXPORT_PASTURE_SPATIAL)) {
   c_dir <- file.path("output", PASTURE_RESULT_TAG, "country_res")
   dir.create(c_dir, recursive = TRUE, showWarnings = FALSE)
-
-  ## 1. Stacked FLT4S COG via shared fun_contracts helpers
-  r_stack  <- rasterize_1km_grid_dt(cell_summary, value_cols = band_cols, res = 1000, crs = "EPSG:3035")
-  cog_path <- file.path(c_dir, sprintf("%s_pasture_1km_%s_%s.tif", PASTURE_RESULT_TAG, curr_nuts0, curr_year))
-  write_cog_raster(r_stack, cog_path, datatype = "FLT4S", nodata = -9999, overview_resampling = "AVERAGE")
-
   ext_bands <- band_catalogue[variable_type == "extensive"]$band_name
-  rt_res    <- verify_raster_vs_table(cog_path, cell_summary, extensive_cols = ext_bands, rel_tol = 1e-4)
-  max_rt_err  <- rt_res$max_rel_diff
-  max_rt_band <- rt_res$worst_band
 
-  country_meta_row[, raster_table_max_rel_diff := max_rt_err]
-  curr_ledger[[length(curr_ledger) + 1L]] <- new_ledger_entry(
-    "p12_raster_check", curr_nuts0, curr_year,
-    paste0("cog_vs_table_", max_rt_band), "rel_diff",
-    max_rt_err, 0,
-    sprintf("All %d extensive FLT4S COG bands match cell_summary (max rel diff %.2e on %s)",
-            length(ext_bands), max_rt_err, max_rt_band)
-  )
+  if ("1km" %in% out_res_past) {
+    ## 1. Stacked FLT4S COG via shared fun_contracts helpers
+    r_stack  <- rasterize_1km_grid_dt(cell_summary, value_cols = band_cols, res = 1000, crs = "EPSG:3035")
+    cog_path <- file.path(c_dir, sprintf("%s_pasture_1km_%s_%s.tif", PASTURE_RESULT_TAG, curr_nuts0, curr_year))
+    write_cog_raster(r_stack, cog_path, datatype = "FLT4S", nodata = -9999, overview_resampling = "AVERAGE")
 
-  ext_r <- terra::ext(r_stack)
-  sp_meta_cog <- list(
-    crs_epsg     = "EPSG:3035",
-    grid_id_col  = "grid_id",
-    resolution_m = c(1000, 1000),
-    extent       = c(ext_r[1], ext_r[3], ext_r[2], ext_r[4]),
-    nrows        = terra::nrow(r_stack),
-    ncols        = terra::ncol(r_stack),
-    nodata       = -9999,
-    datatype     = "FLT4S",
-    layout       = "COG"
-  )
-  write_output_sidecar(
-    data_path          = cog_path,
-    product_name       = "ibiom_pasture_livestock_1km_cog",
-    run_id             = PASTURE_RESULT_TAG,
-    nuts0_id           = curr_nuts0,
-    year               = curr_year,
-    domain             = "pasture",
-    spatial_meta       = sp_meta_cog,
-    bands_df           = band_catalogue,
-    legend_file        = out_band_cat,
-    validation_summary = list(raster_table_max_rel_diff = max_rt_err, worst_band = max_rt_band, status = "PASS"),
-    manifest_path      = manifest_rel
-  )
+    rt_res      <- verify_raster_vs_table(cog_path, cell_summary, extensive_cols = ext_bands, rel_tol = 1e-4)
+    max_rt_err  <- rt_res$max_rel_diff
+    max_rt_band <- rt_res$worst_band
 
-  ## 2. GPKG (1 km cell centroids in EPSG:3035, atomic temp -> rename + sidecar)
-  gpkg_sf <- sf::st_as_sf(
-    cell_summary[, c("grid_id", "x_laea_m", "y_laea_m", "simu_id", "nuts2_id", band_cols), with = FALSE] %>%
-      dplyr::mutate(x_center = x_laea_m + 500, y_center = y_laea_m + 500),
-    coords = c("x_center", "y_center"),
-    crs = 3035
-  )
-  gpkg_path <- file.path(c_dir, sprintf("%s_pasture_1km_%s_%s.gpkg", PASTURE_RESULT_TAG, curr_nuts0, curr_year))
-  gpkg_tmp  <- paste0(gpkg_path, ".tmp.gpkg")
-  sf::st_write(gpkg_sf, gpkg_tmp, delete_dsn = TRUE, quiet = TRUE)
-  if (!file.rename(gpkg_tmp, gpkg_path)) stop(sprintf("[p12] Atomic GPKG rename failed: %s", gpkg_path))
-  write_output_sidecar(
-    data_path     = gpkg_path,
-    product_name  = "ibiom_pasture_livestock_1km_gpkg",
-    run_id        = PASTURE_RESULT_TAG,
-    nuts0_id      = curr_nuts0,
-    year          = curr_year,
-    domain        = "pasture",
-    spatial_meta  = list(crs_epsg = "EPSG:3035", grid_id_col = "grid_id", geometry = "Point (1 km centroid)", n_features = nrow(gpkg_sf)),
-    bands_df      = band_catalogue,
-    legend_file   = out_band_cat,
-    manifest_path = manifest_rel
-  )
+    country_meta_row[, raster_table_max_rel_diff := max_rt_err]
+    curr_ledger[[length(curr_ledger) + 1L]] <- new_ledger_entry(
+      "p12_raster_check", curr_nuts0, curr_year,
+      paste0("cog_vs_table_", max_rt_band), "rel_diff",
+      max_rt_err, 0,
+      sprintf("All %d extensive FLT4S COG bands match cell_summary (max rel diff %.2e on %s)",
+              length(ext_bands), max_rt_err, max_rt_band)
+    )
 
-  ## 3. Canonical Tabular Parquet via arrow (atomic temp -> rename + sidecar)
-  pq_path <- file.path(c_dir, sprintf("%s_pasture_1km_%s_%s.parquet", PASTURE_RESULT_TAG, curr_nuts0, curr_year))
-  save_parquet_atomic(cell_summary, pq_path)
-  write_output_sidecar(
-    data_path     = pq_path,
-    product_name  = "ibiom_pasture_livestock_1km_parquet",
-    run_id        = PASTURE_RESULT_TAG,
-    nuts0_id      = curr_nuts0,
-    year          = curr_year,
-    domain        = "pasture",
-    spatial_meta  = list(crs_epsg = "EPSG:3035", grid_id_col = "grid_id", n_rows = nrow(cell_summary)),
-    bands_df      = band_catalogue,
-    legend_file   = out_band_cat,
-    manifest_path = manifest_rel
-  )
+    ext_r <- terra::ext(r_stack)
+    sp_meta_cog <- list(
+      crs_epsg     = "EPSG:3035",
+      grid_id_col  = "grid_id",
+      resolution_m = c(1000, 1000),
+      extent       = c(ext_r[1], ext_r[3], ext_r[2], ext_r[4]),
+      nrows        = terra::nrow(r_stack),
+      ncols        = terra::ncol(r_stack),
+      nodata       = -9999,
+      datatype     = "FLT4S",
+      layout       = "COG"
+    )
+    write_output_sidecar(
+      data_path          = cog_path,
+      product_name       = "ibiom_pasture_livestock_1km_cog",
+      run_id             = PASTURE_RESULT_TAG,
+      nuts0_id           = curr_nuts0,
+      year               = curr_year,
+      domain             = "pasture",
+      spatial_meta       = sp_meta_cog,
+      bands_df           = band_catalogue,
+      legend_file        = out_band_cat,
+      validation_summary = list(raster_table_max_rel_diff = max_rt_err, worst_band = max_rt_band, status = "PASS"),
+      manifest_path      = manifest_rel
+    )
+
+    ## 2. GPKG (1 km cell centroids in EPSG:3035, atomic temp -> rename + sidecar)
+    gpkg_sf <- sf::st_as_sf(
+      cell_summary[, c("grid_id", "x_laea_m", "y_laea_m", "simu_id", "nuts2_id", band_cols), with = FALSE] %>%
+        dplyr::mutate(x_center = x_laea_m + 500, y_center = y_laea_m + 500),
+      coords = c("x_center", "y_center"),
+      crs = 3035
+    )
+    gpkg_path <- file.path(c_dir, sprintf("%s_pasture_1km_%s_%s.gpkg", PASTURE_RESULT_TAG, curr_nuts0, curr_year))
+    gpkg_tmp  <- paste0(gpkg_path, ".tmp.gpkg")
+    sf::st_write(gpkg_sf, gpkg_tmp, delete_dsn = TRUE, quiet = TRUE)
+    if (!file.rename(gpkg_tmp, gpkg_path)) stop(sprintf("[p12] Atomic GPKG rename failed: %s", gpkg_path))
+    write_output_sidecar(
+      data_path     = gpkg_path,
+      product_name  = "ibiom_pasture_livestock_1km_gpkg",
+      run_id        = PASTURE_RESULT_TAG,
+      nuts0_id      = curr_nuts0,
+      year          = curr_year,
+      domain        = "pasture",
+      spatial_meta  = list(crs_epsg = "EPSG:3035", grid_id_col = "grid_id", geometry = "Point (1 km centroid)", n_features = nrow(gpkg_sf)),
+      bands_df      = band_catalogue,
+      legend_file   = out_band_cat,
+      manifest_path = manifest_rel
+    )
+
+    ## 3. Canonical Tabular Parquet via arrow (atomic temp -> rename + sidecar)
+    pq_path <- file.path(c_dir, sprintf("%s_pasture_1km_%s_%s.parquet", PASTURE_RESULT_TAG, curr_nuts0, curr_year))
+    save_parquet_atomic(cell_summary, pq_path)
+    write_output_sidecar(
+      data_path     = pq_path,
+      product_name  = "ibiom_pasture_livestock_1km_parquet",
+      run_id        = PASTURE_RESULT_TAG,
+      nuts0_id      = curr_nuts0,
+      year          = curr_year,
+      domain        = "pasture",
+      spatial_meta  = list(crs_epsg = "EPSG:3035", grid_id_col = "grid_id", n_rows = nrow(cell_summary)),
+      bands_df      = band_catalogue,
+      legend_file   = out_band_cat,
+      manifest_path = manifest_rel
+    )
+  }
+
+  ## 4. 100 m Pasture & Livestock Exports (when requested via OUTPUT_RESOLUTION)
+  if ("100m" %in% out_res_past) {
+    if (!exists("curr_pasture_pixels_100m", inherits = TRUE) || is.null(curr_pasture_pixels_100m) || nrow(curr_pasture_pixels_100m) == 0L) {
+      stop("[p12] OUTPUT_RESOLUTION includes '100m', but curr_pasture_pixels_100m was not extracted in stage p05.")
+    }
+    px_out <- disaggregate_pasture_1km_to_100m(curr_pasture_pixels_100m, lum_summary, band_catalogue)
+
+    pq_100_path <- file.path(c_dir, sprintf("%s_pasture_100m_%s_%s.parquet", PASTURE_RESULT_TAG, curr_nuts0, curr_year))
+    save_parquet_atomic(px_out, pq_100_path)
+    write_output_sidecar(
+      data_path     = pq_100_path,
+      product_name  = "ibiom_pasture_livestock_100m_parquet",
+      run_id        = PASTURE_RESULT_TAG,
+      nuts0_id      = curr_nuts0,
+      year          = curr_year,
+      domain        = "pasture",
+      spatial_meta  = list(
+        crs_epsg      = "EPSG:3035",
+        grid_id_col   = "grid_100m_id",
+        parent_id_col = "grid_id",
+        resolution_m  = c(100, 100),
+        n_rows        = nrow(px_out)
+      ),
+      bands_df      = band_catalogue,
+      legend_file   = out_band_cat,
+      manifest_path = manifest_rel
+    )
+
+    cog_100_path <- file.path(c_dir, sprintf("%s_pasture_100m_%s_%s.tif", PASTURE_RESULT_TAG, curr_nuts0, curr_year))
+    r_100 <- rasterize_and_write_cog(
+      px_out,
+      value_cols          = band_cols,
+      out_path            = cog_100_path,
+      x_col               = "x_100m_laea_m",
+      y_col               = "y_100m_laea_m",
+      res                 = 100,
+      crs                 = "EPSG:3035",
+      datatype            = "FLT4S",
+      nodata              = -9999,
+      overview_resampling = "AVERAGE"
+    )
+
+    rt_100 <- verify_raster_vs_table(cog_100_path, px_out, extensive_cols = ext_bands, rel_tol = 1e-4)
+    curr_ledger[[length(curr_ledger) + 1L]] <- new_ledger_entry(
+      "p12_raster_check_100m", curr_nuts0, curr_year,
+      paste0("cog100m_vs_table_", rt_100$worst_band), "rel_diff",
+      rt_100$max_rel_diff, 0,
+      sprintf("All %d extensive 100 m FLT4S COG bands match 100 m table (max rel diff %.2e on %s)",
+              length(ext_bands), rt_100$max_rel_diff, rt_100$worst_band)
+    )
+    if (is.na(country_meta_row$raster_table_max_rel_diff)) {
+      country_meta_row[, raster_table_max_rel_diff := rt_100$max_rel_diff]
+    }
+
+    ext_100 <- terra::ext(r_100)
+    write_output_sidecar(
+      data_path          = cog_100_path,
+      product_name       = "ibiom_pasture_livestock_100m_cog",
+      run_id             = PASTURE_RESULT_TAG,
+      nuts0_id           = curr_nuts0,
+      year               = curr_year,
+      domain             = "pasture",
+      spatial_meta       = list(
+        crs_epsg     = "EPSG:3035",
+        grid_id_col  = "grid_100m_id",
+        resolution_m = c(100, 100),
+        extent       = c(ext_100[1], ext_100[3], ext_100[2], ext_100[4]),
+        nrows        = terra::nrow(r_100),
+        ncols        = terra::ncol(r_100),
+        nodata       = -9999,
+        datatype     = "FLT4S",
+        layout       = "COG"
+      ),
+      bands_df           = band_catalogue,
+      legend_file        = out_band_cat,
+      validation_summary = list(raster_table_max_rel_diff = rt_100$max_rel_diff, worst_band = rt_100$worst_band, status = "PASS"),
+      manifest_path      = manifest_rel
+    )
+    rm(px_out)
+  }
 }
 
 country_pkg <- list(
