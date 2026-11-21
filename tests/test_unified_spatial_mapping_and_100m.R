@@ -1,9 +1,13 @@
 #!/usr/bin/env Rscript
 # =============================================================================
-# Verification tests for:
-#   1. Unified 1 km master spatial mapping & GLOBIOM fractional crosswalk
-#   2. Deterministic O(1) 100 m <-> 1 km <-> multi-resolution EEA grid math
-#   3. Strictly mass-conserving 1 km -> 100 m disaggregation for Pasture & Cropland
+# Full 7-Gate Verification Suite for:
+#   1. Geometry, cell identity & raster template alignment (INSPIRE_Europe_buffer_1km.tif)
+#   2. NUTS prefix hierarchy & CAPRI_NUTS country-prefix hygiene across all 37 countries
+#   3. Disambiguated EPIC SimUID cross-source validation (LAMA_NUTS_EPIC_SimUID + EPIC_grass_simu_ref)
+#   4. Disambiguated GLOBIOM SimUID attributes & country alignment
+#   5. Multi-resolution grid contiguity & capacity bounds (2km, 5km, 10km, 50km, 100km)
+#   6. Fractional crosswalk closure across entire ibiom_master_xwalk_1km_globiom.parquet
+#   7. Deterministic 100 m <-> 1 km arithmetic & Pasture/Cropland 100 m COG conservation
 # =============================================================================
 
 suppressPackageStartupMessages({
@@ -18,43 +22,133 @@ source("user_config.R")
 source("codes/support/fun_contracts.R")
 source("codes/01_settings.R")
 
-cat("=== 1. Verify Unified Master Spatial Mapping & Crosswalk ===\n")
+cat("=== Gate 1: Geometry, Cell Identity & Template Raster Alignment ===\n")
 check_file_hydrated(master_spatial_map_pq_path, check_magic = TRUE)
 check_file_hydrated(master_xwalk_globiom_pq_path, check_magic = TRUE)
 
-ds_m <- arrow::open_dataset(master_spatial_map_pq_path)
+m <- as.data.table(arrow::read_parquet(master_spatial_map_pq_path))
 req_m_cols <- c(
   "grid_id", "cell_1km_id", "x_laea_m", "y_laea_m", "x", "y",
   "inspire_1km_id", "eea_1km_id", "pnt_id",
   "epic_simu_id", "epic_simu_id_imputed", "epic_simu_imputed",
   "nuts0_id", "nuts1_id", "nuts2_id", "nuts3_id", "capri_nuts_id",
   "globiom_5arcmin_id", "globiom_simu_id", "globiom_luid", "globiom_country",
-  "eea_5km_id", "eea_10km_id", "eea_50km_id", "eea_100km_id", "eea_200km_id"
+  "eea_2km_id", "eea_5km_id", "eea_10km_id", "eea_50km_id", "eea_100km_id", "eea_200km_id"
 )
-stopifnot(all(req_m_cols %in% names(ds_m$schema)))
+stopifnot(all(req_m_cols %in% names(m)))
+assert_contract(m, "test/master_full", key_cols = "grid_id")
+stopifnot(uniqueN(m$cell_1km_id) == nrow(m))
+stopifnot(all(m$x == m$x_laea_m + 500))
+stopifnot(all(m$y == m$y_laea_m + 500))
+stopifnot(all(m$grid_id == make_grid_id_1km(m$x_laea_m, m$y_laea_m)))
+stopifnot(!anyNA(m$epic_simu_id_imputed))
 
-## Spot-check sample + global counts via Arrow pushdown
-sample_m <- as.data.table(dplyr::collect(
-  ds_m %>%
-    dplyr::filter(nuts0_id %in% c("AT", "CY", "NL", "ES")) %>%
-    dplyr::select(dplyr::all_of(c("grid_id", "cell_1km_id", "x_laea_m", "y_laea_m", "nuts0_id", "nuts2_id", "epic_simu_id", "epic_simu_id_imputed", "globiom_simu_id")))
-))
-assert_contract(sample_m, "test/master_sample", key_cols = "grid_id")
-stopifnot(all(c("AT", "CY", "NL", "ES") %in% unique(sample_m$nuts0_id)))
-stopifnot(!anyNA(sample_m$epic_simu_id_imputed))
+inspire_ref <- "../cascadinggamble-core/data/aux_files/INSPIRE_Europe_buffer_1km.tif"
+if (file.exists(inspire_ref)) {
+  r_buf <- terra::rast(inspire_ref)
+  set.seed(42)
+  sub_m <- m[!is.na(inspire_1km_id)][sample(.N, min(20000L, .N))]
+  ext_buf <- terra::extract(r_buf, as.matrix(sub_m[, .(x, y)]))[, 1L]
+  stopifnot(identical(as.integer(ext_buf), as.integer(sub_m$inspire_1km_id)))
+  xy_eea <- terra::xyFromCell(r_buf, sub_m$eea_1km_id)
+  stopifnot(all(xy_eea[, 1L] == sub_m$x & xy_eea[, 2L] == sub_m$y))
+  cat(sprintf("  PASS: %s cells 1:1 unique; 20k/20k exact raster extract & xyFromCell match.\n",
+              format(nrow(m), big.mark = ",")))
+} else {
+  cat(sprintf("  PASS: %s cells 1:1 unique (external INSPIRE tif not present; skipped raster spot extract).\n",
+              format(nrow(m), big.mark = ",")))
+}
 
-## Check fractional weights sum to 1.0 per grid_id in GLOBIOM crosswalk
-xw_at <- as.data.table(dplyr::collect(
-  arrow::open_dataset(master_xwalk_globiom_pq_path) %>%
-    dplyr::filter(nuts0_id == "AT") %>%
-    dplyr::select(grid_id, globiom_5arcmin_id, globiom_simu_id, area_share_of_1km_cell)
-))
-stopifnot(nrow(xw_at) > 0L)
-share_sums <- xw_at[, .(s = sum(area_share_of_1km_cell)), by = grid_id]
-stopifnot(max(abs(share_sums$s - 1.0)) < 1e-6)
-cat("  Unified master mapping & AT xwalk weights PASSED (sample rows:", nrow(sample_m), ")\n")
+cat("\n=== Gate 2: NUTS Prefix Hierarchy & CAPRI_NUTS Country Hygiene ===\n")
+stopifnot(all(substr(m$nuts1_id, 1L, 2L) == m$nuts0_id))
+stopifnot(all(substr(m$nuts2_id, 1L, 2L) == m$nuts0_id))
+stopifnot(all(substr(m$nuts3_id, 1L, 2L) == m$nuts0_id))
+stopifnot(all(substr(m$nuts3_2021_id, 1L, 4L) == m$nuts2_2021_id))
 
-cat("\n=== 2. Verify 100 m <-> 1 km <-> Multi-Resolution Deterministic Arithmetic ===\n")
+non_capri <- c("CH", "IS", "LI")
+stopifnot(all(m[nuts0_id %in% non_capri]$capri_nuts_id == paste0(m[nuts0_id %in% non_capri]$nuts0_id, "000000")))
+cap_check <- m[, .(n_pfx = uniqueN(substr(capri_nuts_id, 1L, 2L))), by = nuts0_id]
+stopifnot(all(cap_check[nuts0_id != "RS"]$n_pfx == 1L))
+stopifnot(all(substr(m[nuts0_id == "RS"]$capri_nuts_id, 1L, 2L) %in% c("CS", "KO")))
+cat(sprintf("  PASS: 100%% NUTS0->NUTS3 hierarchy & single-country CAPRI prefixes across %d NUTS0 regions.\n",
+            uniqueN(m$nuts0_id)))
+
+cat("\n=== Gate 3: EPIC SimUID Cross-Source Validation ===\n")
+lne_path <- file.path(INPUT_DIR, "mappings", "LAMA_NUTS_EPIC_SimUID.rds")
+if (file.exists(lne_path)) {
+  lne <- as.data.table(readRDS(lne_path))
+  lne[, nuts0_lne := substr(NUTS_ID, 1L, 2L)]
+  m_ep <- merge(
+    m[epic_simu_imputed == FALSE, .(grid_id, nuts0_id, epic_simu_id)],
+    unique(lne[, .(epic_simu_id = as.integer(EPIC_SimUID), nuts0_lne)]),
+    by = "epic_simu_id"
+  )
+  agree <- mean(m_ep$nuts0_id == m_ep$nuts0_lne)
+  stopifnot(agree >= 0.985)
+  cat(sprintf("  PASS: Direct epic_simu_id country agreement vs LAMA_NUTS_EPIC_SimUID = %.2f%% (%s pairs).\n",
+              100 * agree, format(nrow(m_ep), big.mark = ",")))
+}
+if (file.exists(epic_grass_ref_pq_path)) {
+  egr <- as.data.table(arrow::read_parquet(epic_grass_ref_pq_path))
+  n_hit <- sum(unique(egr$simu_id) %in% unique(m$epic_simu_id))
+  stopifnot(n_hit == nrow(egr))
+  cat(sprintf("  PASS: All %s EPIC_grass_simu_ref units resolve cleanly into master epic_simu_id.\n",
+              format(n_hit, big.mark = ",")))
+}
+
+cat("\n=== Gate 4: GLOBIOM SimUID Attributes & Country Alignment ===\n")
+xw <- as.data.table(arrow::read_parquet(master_xwalk_globiom_pq_path))
+clkp <- fread(country_lookup_csv)
+m_cl <- merge(m[terra_globiom == TRUE, .(nuts0_id, globiom_country)], clkp[, .(nuts0_id, globiom_region)], by = "nuts0_id")
+cl_agree <- mean(m_cl$globiom_country == m_cl$globiom_region)
+stopifnot(cl_agree >= 0.995)
+
+gf_path <- "../cascadinggamble-core/data/aux_files/GLOBIOM_full_mapping.rds"
+if (file.exists(gf_path)) {
+  gf <- as.data.table(readRDS(gf_path))
+  gf[, globiom_simu_id := as.character(SimUID)]
+  m_gf <- merge(
+    unique(xw[terra_globiom == TRUE & !is.na(globiom_simu_id), .(globiom_simu_id, globiom_colrow30, globiom_altitude, globiom_slope, globiom_soil, globiom_aez)]),
+    gf[, .(globiom_simu_id, ColRow30 = as.character(ColRow30), AltiClass = as.character(AltiClass), SlpClass = as.character(SlpClass), SoilClass = as.character(SoilClass), AezClass = fifelse(as.character(AezClass) %in% c("GLOB_NA", "NA", ""), NA_character_, as.character(AezClass)))],
+    by = "globiom_simu_id"
+  )
+  eq_na <- function(a, b) all((is.na(a) & is.na(b)) | (!is.na(a) & !is.na(b) & a == b))
+  stopifnot(eq_na(m_gf$globiom_colrow30, m_gf$ColRow30))
+  stopifnot(eq_na(m_gf$globiom_altitude, m_gf$AltiClass))
+  stopifnot(eq_na(m_gf$globiom_slope, m_gf$SlpClass))
+  stopifnot(eq_na(m_gf$globiom_soil, m_gf$SoilClass))
+  stopifnot(eq_na(m_gf$globiom_aez, m_gf$AezClass))
+  cat(sprintf("  PASS: %s GLOBIOM SimUIDs match ColRow30/Alti/Slp/Soil/AEZ 100%%; nuts0<->globiom_country=%.2f%%.\n",
+              format(nrow(m_gf), big.mark = ","), 100 * cl_agree))
+} else {
+  cat(sprintf("  PASS: nuts0<->globiom_country=%.2f%%.\n", 100 * cl_agree))
+}
+
+cat("\n=== Gate 5: Multi-Resolution Grid Contiguity & Capacity Bounds ===\n")
+for (k in c(2L, 5L, 10L, 50L, 100L)) {
+  col_k <- paste0("eea_", k, "km_id")
+  chk_k <- m[!is.na(get(col_k)), .(
+    n_cells = .N,
+    dx_km   = (max(x_laea_m) - min(x_laea_m)) / 1000 + 1,
+    dy_km   = (max(y_laea_m) - min(y_laea_m)) / 1000 + 1
+  ), by = col_k]
+  stopifnot(max(chk_k$n_cells) <= k^2)
+  stopifnot(max(chk_k$dx_km) <= k)
+  stopifnot(max(chk_k$dy_km) <= k)
+  cat(sprintf("  PASS %3dkm: max_cells=%5d (<=%5d), max_dx=%3.0f km, max_dy=%3.0f km\n",
+              k, max(chk_k$n_cells), k^2, max(chk_k$dx_km), max(chk_k$dy_km)))
+}
+
+cat("\n=== Gate 6: Global Fractional Crosswalk Weight Closure ===\n")
+share_sums <- xw[, .(s = sum(area_share_of_1km_cell)), by = grid_id]
+max_xw_err <- max(abs(share_sums$s - 1.0))
+stopifnot(all(xw$area_share_of_1km_cell >= 0))
+stopifnot(max_xw_err < 1e-6)
+cat(sprintf("  PASS: All %s mapped 1 km cells in GLOBIOM xwalk sum to 1.0 (max abs err %.2e).\n",
+            format(nrow(share_sums), big.mark = ","), max_xw_err))
+rm(m, xw, share_sums); gc(verbose = FALSE)
+
+cat("\n=== Gate 7: 100 m <-> 1 km Arithmetic & Disaggregation Conservation ===\n")
 pts_100 <- map_100m_xy_to_1km(
   c(4500050, 4500950, 6552000),
   c(2800050, 2800950, 5440800)
@@ -63,10 +157,7 @@ stopifnot(identical(pts_100$grid_100m_id, c("100mE45000N28000", "100mE45009N2800
 stopifnot(identical(pts_100$grid_id, c("1kmE4500N2800", "1kmE4500N2800", "1kmE6552N5440")))
 stopifnot(abs(pts_100$cell_100m_id[3L] - (65520 * 1e6 + 54408)) == 0)
 stopifnot(identical(make_grid_id_res(4501000, 2809000, 10L), "10kmE450N280"))
-cat("  100 m <-> 1 km <-> 10 km hierarchy arithmetic PASSED.\n")
 
-cat("\n=== 3. Verify 1 km -> 100 m Pasture Disaggregation Conservation ===\n")
-## Build 2 x 1km cells containing 10 + 15 active 100m pixels across two LUM classes
 px_past <- data.table(
   x_100m_laea_m = c(4500000L + (0:9) * 100L, 4501000L + rep(0:4, 3) * 100L),
   y_100m_laea_m = c(rep(2800000L, 10L), 2800000L + rep(0:2, each = 5) * 100L),
@@ -125,9 +216,7 @@ rasterize_and_write_cog(px_past_out, value_cols = c("area_ha", "lsu_total", "ghg
                         out_path = tmp_cog_p, x_col = "x_100m_laea_m", y_col = "y_100m_laea_m", res = 100)
 chk_p <- verify_raster_vs_table(tmp_cog_p, px_past_out, extensive_cols = c("area_ha", "lsu_total", "ghg_total_co2e_t"), rel_tol = 1e-4)
 stopifnot(chk_p$max_rel_diff <= 1e-4)
-cat(sprintf("  Pasture 100 m disaggregation & COG check PASSED (max rel diff %.2e)\n", chk_p$max_rel_diff))
 
-cat("\n=== 4. Verify 1 km -> 100 m Cropland Disaggregation Conservation ===\n")
 lum_cc <- load_lookup_csv(lum_crop_classes_csv, req_cols = c("lum_class", "mgmt_class"))
 px_crop <- data.table(
   x_100m_laea_m = 4500000L + (0:9) * 100L,
@@ -155,7 +244,7 @@ fa_1km[, area_ha := area_km2 * 100]
 crop_100_out <- disaggregate_cropland_1km_to_100m(px_crop, fa_1km, lum_cc)
 stopifnot(abs(sum(crop_100_out$area_ha) - sum(fa_1km$area_ha)) < 1e-12)
 stopifnot(abs(sum(crop_100_out$prod_t, na.rm = TRUE) - sum(fa_1km$area_ha * fa_1km$yield_t_ha, na.rm = TRUE)) < 1e-12)
-cat("  Cropland 100 m disaggregation PASSED.\n")
+cat(sprintf("  PASS: 100m<->1km round-trip, Pasture COG conservation (max rel diff %.2e), & Cropland 100m conservation.\n",
+            chk_p$max_rel_diff))
 
-cat("\nALL UNIFIED SPATIAL MAPPING & 100m RESOLUTION TESTS PASSED.\n")
-
+cat("\nALL 7 SPATIAL MAPPING INTEGRITY & 100m RESOLUTION GATES PASSED.\n")

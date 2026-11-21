@@ -392,7 +392,7 @@ build_unified_master_spatial_mapping <- function(
       )
       eea_res_cols <- grep("^eea_[0-9]+km_id$", names(master), value = TRUE)
       for (ec in setdiff(eea_res_cols, c("eea_1km_id", names(extra_rows)))) {
-        extra_rows[, (ec) := ref_rows[[ec]]]
+        extra_rows[, (ec) := NA_integer_]
       }
       master <- data.table::rbindlist(list(master, extra_rows), use.names = TRUE, fill = TRUE)
     }
@@ -433,6 +433,41 @@ build_unified_master_spatial_mapping <- function(
   master[!is.na(nuts2_2016_legacy) & substr(nuts2_2016_legacy, 1L, 2L) == nuts0_id, nuts2_id := nuts2_2016_legacy]
   master[!is.na(nuts3_2016_legacy) & substr(nuts3_2016_legacy, 1L, 2L) == nuts0_id, nuts3_id := nuts3_2016_legacy]
   master[, c("nuts2_2016_legacy", "nuts3_2016_legacy") := NULL]
+
+  ## Enforce CAPRI_NUTS vs NUTS0 consistency (adapted from cascadinggamble create_1km_to_lower_resolution_mappings.R)
+  ## 1) Non-CAPRI countries absent from CAPRI shapefile never borrow neighboring EU countries
+  non_capri_countries <- c("CH", "IS", "LI")
+  master[nuts0_id %in% non_capri_countries, capri_nuts_id := paste0(nuts0_id, "000000")]
+  ## 2) Learn dominant CAPRI 2-letter prefix per country (preserves IE->IR, BE/LU->BL, RS->CS/KO, ME->MO)
+  cap_counts <- master[!nuts0_id %in% non_capri_countries & !is.na(capri_nuts_id) & !is.na(nuts0_id),
+                       .N, by = .(nuts0_id, cap_pfx = substr(capri_nuts_id, 1L, 2L))]
+  cap_dom <- cap_counts[order(-N), .SD[1L], by = nuts0_id]
+  master[cap_dom, dom_cap_pfx__ := i.cap_pfx, on = "nuts0_id"]
+  master[, cap_pfx__ := substr(capri_nuts_id, 1L, 2L)]
+  master[, cap_valid__ := (
+    nuts0_id %in% non_capri_countries |
+    is.na(dom_cap_pfx__) |
+    cap_pfx__ == dom_cap_pfx__ |
+    (nuts0_id == "RS" & cap_pfx__ %in% c("CS", "KO"))
+  )]
+  inv_cap <- which(!master$cap_valid__)
+  if (length(inv_cap) > 0L) {
+    message(sprintf("  Correcting %s cross-border CAPRI_NUTS border-sliver cells within NUTS0...",
+                    format(length(inv_cap), big.mark = ",")))
+    for (n0 in unique(master$nuts0_id[inv_cap])) {
+      idx_i <- which(master$nuts0_id == n0 & !master$cap_valid__)
+      idx_v <- which(master$nuts0_id == n0 & master$cap_valid__ & !is.na(master$capri_nuts_id))
+      if (length(idx_i) > 0L && length(idx_v) > 0L) {
+        nn_c <- FNN::get.knnx(
+          data  = as.matrix(master[idx_v, .(x, y)]),
+          query = as.matrix(master[idx_i, .(x, y)]),
+          k = 1L
+        )
+        master[idx_i, capri_nuts_id := master$capri_nuts_id[idx_v][nn_c$nn.index]]
+      }
+    }
+  }
+  master[, c("dom_cap_pfx__", "cap_pfx__", "cap_valid__") := NULL]
 
   ## Clean column ordering
   lead_cols <- c(
