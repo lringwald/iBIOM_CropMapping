@@ -2,10 +2,23 @@
 ##### Uses unified 1 km x GLOBIOM fractional crosswalk (ibiom_master_xwalk_1km_globiom.parquet)
 ##### with transparent fallback to legacy CELLCODE_SimU_mapping.csv + SimU_CR_LU_map.rds in isolated fixtures.
 
-agg_path <- file.path("output", RESULT_TAG, "aggregated", sprintf("%s_cropland_aggregated.rds", RESULT_TAG))
-if (!file.exists(agg_path)) stop("[15_aggregate_simu_lu] Aggregated bundle not found: ", agg_path)
-agg_res <- readRDS(agg_path)
-if (!identical(agg_res$run_id, RESULT_TAG)) stop("[15_aggregate_simu_lu] Run ID mismatch in ", agg_path)
+out_base_15 <- file.path(get_output_dir(), RESULT_TAG)
+agg_res <- if (exists("agg_res", inherits = TRUE) && is.list(agg_res) && identical(agg_res$run_id, RESULT_TAG)) {
+  agg_res
+} else {
+  agg_path <- file.path(out_base_15, "aggregated", sprintf("%s_cropland_aggregated.rds", RESULT_TAG))
+  if (file.exists(agg_path)) {
+    readRDS(agg_path)
+  } else {
+    agg_dir_15 <- file.path(out_base_15, "aggregated")
+    list(
+      run_id       = RESULT_TAG,
+      final_alloc  = arrow::read_parquet(file.path(agg_dir_15, sprintf("%s_cropland_alloc.parquet", RESULT_TAG))),
+      crop_summary = arrow::read_parquet(file.path(agg_dir_15, sprintf("%s_cropland_crop_summary.parquet", RESULT_TAG)))
+    )
+  }
+}
+if (!identical(agg_res$run_id, RESULT_TAG)) stop("[15_aggregate_simu_lu] Run ID mismatch in agg_res.")
 
 country_lookup   <- load_lookup_csv(country_lookup_csv, req_cols = c("nuts0_id", "globiom_region", "in_eu28_lum"), key_cols = "nuts0_id")
 lum_crop_classes <- load_lookup_csv(lum_crop_classes_csv, req_cols = c("lum_class", "mgmt_class", "globiom_tech"), key_cols = "mgmt_class")
@@ -32,8 +45,9 @@ if (isTRUE(use_unified_xwalk)) {
     xw_ds <- dplyr::filter(xw_ds, nuts0_id %in% res_nuts0)
   }
   xwalk <- data.table::as.data.table(dplyr::collect(xw_ds))[grid_id %in% res_ids]
+  if ("nuts0_id" %in% names(xwalk)) xwalk[, nuts0_id := NULL]
 
-  ## Conservation check across 1 km cells present in xwalk
+  ## Keep raw geometric area_share_of_1km_cell (no reallocation across terra_globiom boundaries)
   xw_joined <- merge(
     alloc_dt,
     xwalk,
@@ -48,26 +62,43 @@ if (isTRUE(use_unified_xwalk)) {
     xw_joined[, (v) := ifelse(is.na(val_vec), 0, val_vec * area_km2)]
   }
 
+  ## Conservation check across ALL 1 km cells (no silent drop of unmapped cells)
+  total_alloc_km2  <- sum(alloc_dt$area_km2, na.rm = TRUE)
+  mapped_ids       <- unique(xwalk$grid_id)
+  mapped_alloc_km2 <- sum(alloc_dt[grid_id %in% mapped_ids]$area_km2, na.rm = TRUE)
+  xw_alloc_km2     <- sum(xw_joined$area_km2, na.rm = TRUE)
+  if (total_alloc_km2 > 0 && abs(mapped_alloc_km2 - total_alloc_km2) > 1e-5 * max(1, total_alloc_km2)) {
+    stop(sprintf("[15_aggregate_simu_lu] Unmapped 1 km cropland cells dropped by GLOBIOM xwalk: mapped=%.6f km2 vs total=%.6f km2",
+                 mapped_alloc_km2, total_alloc_km2))
+  }
+  if (mapped_alloc_km2 > 0 && abs(xw_alloc_km2 - mapped_alloc_km2) > 1e-5 * mapped_alloc_km2) {
+    stop(sprintf("[15_aggregate_simu_lu] Area conservation failed on unified GLOBIOM xwalk: xwalk=%.6f km2 vs mapped=%.6f km2",
+                 xw_alloc_km2, mapped_alloc_km2))
+  }
+
   simu_joined <- xw_joined[
-    terra_globiom == TRUE & !is.na(globiom_simu_id),
+    !is.na(globiom_simu_id),
     c(.(area_km2 = sum(area_km2)), lapply(.SD, sum)),
     by = .(simu_id = as.character(globiom_simu_id), mgmt_class, crop_code, year),
     .SDcols = c(attr_vars, attr_w)
   ]
-
-  mapped_ids       <- unique(xwalk[terra_globiom == TRUE & !is.na(globiom_simu_id)]$grid_id)
-  mapped_alloc_km2 <- sum(alloc_dt[grid_id %in% mapped_ids]$area_km2, na.rm = TRUE)
-  simu_alloc_km2   <- sum(simu_joined$area_km2, na.rm = TRUE)
-  if (mapped_alloc_km2 > 0 && abs(simu_alloc_km2 - mapped_alloc_km2) > 1e-5 * mapped_alloc_km2) {
-    stop(sprintf("[15_aggregate_simu_lu] Area conservation failed on unified GLOBIOM xwalk: simu=%.6f km2 vs mapped=%.6f km2",
-                 simu_alloc_km2, mapped_alloc_km2))
+  if (mapped_alloc_km2 > 0 && abs(sum(simu_joined$area_km2, na.rm = TRUE) - xw_alloc_km2) > 1e-5 * max(1, xw_alloc_km2)) {
+    stop("[15_aggregate_simu_lu] Area dropped due to NA globiom_simu_id in unified GLOBIOM xwalk.")
+  }
+  simu0_km2 <- sum(xw_joined[terra_globiom == FALSE]$area_km2, na.rm = TRUE)
+  if (mapped_alloc_km2 > 0 && simu0_km2 > 0) {
+    message(sprintf("  [15_aggregate_simu_lu] Preserved %.4f km2 (%.3f%% of mapped) on terra_globiom == FALSE (SimUID == 0)",
+                    simu0_km2, 100 * simu0_km2 / mapped_alloc_km2))
   }
 
   luid_raw <- xw_joined[
-    terra_globiom == TRUE & !is.na(globiom_country) & globiom_country %in% eu28_globiom_regions
+    terra_globiom == TRUE & !is.na(globiom_luid) & !is.na(globiom_country) & globiom_country %in% eu28_globiom_regions
   ]
   luid_raw <- merge(luid_raw, data.table::as.data.table(tech_map), by = "mgmt_class", all.x = TRUE)
-  luid_raw[is.na(ALLTECH), ALLTECH := as.character(mgmt_class)]
+  if (anyNA(luid_raw$ALLTECH)) {
+    bad_mc <- unique(luid_raw$mgmt_class[is.na(luid_raw$ALLTECH)])
+    stop(sprintf("[15_aggregate_simu_lu] Unmapped mgmt_class in globiom_tech: %s", paste(bad_mc, collapse = ", ")))
+  }
 
   luid_res <- luid_raw[
     ,
@@ -78,6 +109,18 @@ if (isTRUE(use_unified_xwalk)) {
     .SDcols = c(attr_vars, attr_w)
   ] %>% dplyr::as_tibble()
 } else {
+  message("  [15_aggregate_simu_lu] Unified GLOBIOM xwalk unavailable; using legacy CELLCODE_SimU_mapping.csv + SimU_CR_LU_map.rds.")
+  if (exists("manifest_fallbacks", inherits = TRUE)) {
+    manifest_fallbacks[[length(manifest_fallbacks) + 1L]] <- new_fallback_entry(
+      stage = "15_aggregate_simu_lu", nuts0_id = "EU",
+      year = paste(sort(unique(as.character(agg_res$crop_summary$year))), collapse = ","),
+      kind = "legacy_simu_xwalk_fallback",
+      requested = if (exists("master_xwalk_globiom_pq_path")) master_xwalk_globiom_pq_path else "unified_xwalk",
+      used = paste(cell_simu_map_path, simu_map_path, sep = "; "),
+      affected_share = 1.0,
+      reason = "Unified 1 km x GLOBIOM crosswalk absent or PREFER_LEGACY_SIMU_XWALK set"
+    )
+  }
   check_file_hydrated(cell_simu_map_path, check_magic = FALSE)
   cropmap <- standardize_spatial_keys(data.table::fread(cell_simu_map_path))[, .(grid_id = as.character(grid_id), simu_id = as.character(simu_id))]
   cropmap <- unique(cropmap[grid_id %in% res_ids])
@@ -92,9 +135,14 @@ if (isTRUE(use_unified_xwalk)) {
     dplyr::group_by(simu_id, mgmt_class, crop_code, year) %>%
     dplyr::summarise(dplyr::across(c(area_km2, dplyr::all_of(attr_vars), dplyr::all_of(attr_w)), sum), .groups = "drop")
 
-  ## Conservation check against mapped grid cells in final_alloc
+  ## Conservation check against ALL 1 km cells in final_alloc
+  total_alloc_km2  <- sum(alloc_dt$area_km2, na.rm = TRUE)
   mapped_alloc_km2 <- sum(alloc_dt[grid_id %in% unique(cropmap$grid_id)]$area_km2, na.rm = TRUE)
   simu_alloc_km2   <- sum(simu_joined[!is.na(simu_joined$simu_id), ]$area_km2, na.rm = TRUE)
+  if (total_alloc_km2 > 0 && abs(mapped_alloc_km2 - total_alloc_km2) > 1e-5 * max(1, total_alloc_km2)) {
+    stop(sprintf("[15_aggregate_simu_lu] Unmapped 1 km cropland cells dropped by legacy SimU mapping: mapped=%.6f km2 vs total=%.6f km2",
+                 mapped_alloc_km2, total_alloc_km2))
+  }
   if (mapped_alloc_km2 > 0 && abs(simu_alloc_km2 - mapped_alloc_km2) > 1e-6 * mapped_alloc_km2) {
     stop(sprintf("[15_aggregate_simu_lu] Area conservation failed on SimU mapping: simu=%.6f km2 vs mapped=%.6f km2",
                  simu_alloc_km2, mapped_alloc_km2))
@@ -113,8 +161,12 @@ if (isTRUE(use_unified_xwalk)) {
     dplyr::filter(!is.na(simu_id)) %>%
     dplyr::left_join(full_map, by = "simu_id") %>%
     dplyr::filter(!is.na(ANYREGION), ANYREGION %in% eu28_globiom_regions) %>%
-    dplyr::left_join(tech_map, by = "mgmt_class") %>%
-    dplyr::mutate(ALLTECH = dplyr::coalesce(ALLTECH, as.character(mgmt_class))) %>%
+    dplyr::left_join(tech_map, by = "mgmt_class")
+  if (anyNA(luid_res$ALLTECH)) {
+    bad_mc <- unique(luid_res$mgmt_class[is.na(luid_res$ALLTECH)])
+    stop(sprintf("[15_aggregate_simu_lu] Unmapped mgmt_class in globiom_tech: %s", paste(bad_mc, collapse = ", ")))
+  }
+  luid_res <- luid_res %>%
     dplyr::group_by(ANYREGION, AllColRow, AltiClass, SlpClass, SoilClass, crop_code, ALLTECH) %>%
     dplyr::summarise(dplyr::across(c(area_km2, dplyr::all_of(attr_vars), dplyr::all_of(attr_w)), sum), .groups = "drop")
 }
@@ -154,21 +206,23 @@ globiom_lu <- luid_res %>%
     ALLITEM = ifelse(ALLITEM == "YLD", SPECIES, ALLITEM)
   )
 
-simu_dir     <- file.path("output", RESULT_TAG, "simu_res")
+simu_dir     <- file.path(out_base_15, "simu_res")
 dir.create(simu_dir, recursive = TRUE, showWarnings = FALSE)
 simu_rds     <- file.path(simu_dir, sprintf("%s_cropland_simu_globiom.rds", RESULT_TAG))
 simu_sum_pq  <- file.path(simu_dir, sprintf("%s_cropland_simu_summary.parquet", RESULT_TAG))
 globiom_pq   <- file.path(simu_dir, sprintf("%s_cropland_globiom_lu.parquet", RESULT_TAG))
 
-save_rds_atomic(
-  list(run_id = RESULT_TAG, simu_summary = simu_summary, globiom_lu = globiom_lu),
-  simu_rds
-)
+simu_out <- list(run_id = RESULT_TAG, simu_summary = simu_summary, globiom_lu = globiom_lu)
+write_simu_rds_15 <- !exists("KEEP_INTERMEDIATES", inherits = TRUE) || isTRUE(KEEP_INTERMEDIATES) ||
+                     (exists("SKIP_EXISTING", inherits = TRUE) && isTRUE(SKIP_EXISTING))
+if (write_simu_rds_15) {
+  save_rds_atomic(simu_out, simu_rds)
+}
 save_parquet_atomic(simu_summary, simu_sum_pq)
 save_parquet_atomic(globiom_lu, globiom_pq)
 
-out_layer_cat <- file.path("output", RESULT_TAG, "cropland_layer_catalogue.csv")
-manifest_rel  <- file.path("output", RESULT_TAG, "cropland_run_manifest.json")
+out_layer_cat <- file.path(out_base_15, "cropland_layer_catalogue.csv")
+manifest_rel  <- file.path(out_base_15, "cropland_run_manifest.json")
 yrs_str       <- paste(sort(unique(agg_res$crop_summary$year)), collapse = ",")
 
 write_output_sidecar(

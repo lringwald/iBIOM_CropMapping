@@ -7,7 +7,27 @@ if (!requireNamespace("jsonlite", quietly = TRUE)) {
 }
 
 reg <- jsonlite::fromJSON("config/knobs.json", simplifyVector = FALSE)$knobs
-nm  <- vapply(reg, `[[`, "", "name")
+if (!is.list(reg) || length(reg) == 0L) {
+  stop("[gen_config] config/knobs.json must contain a non-empty 'knobs' array.")
+}
+for (idx in seq_along(reg)) {
+  k <- reg[[idx]]
+  if (is.null(k$name) || !nzchar(as.character(k$name))) stop(sprintf("[gen_config] Knob %d missing non-empty 'name'.", idx))
+  if (is.null(k$type) || !nzchar(as.character(k$type))) stop(sprintf("[gen_config] Knob '%s' missing non-empty 'type'.", k$name))
+  if (is.null(k$default)) stop(sprintf("[gen_config] Knob '%s' missing 'default'.", k$name))
+  if (is.null(k$cli_flag) || !nzchar(as.character(k$cli_flag))) stop(sprintf("[gen_config] Knob '%s' missing non-empty 'cli_flag'.", k$name))
+  if (!is.null(k$enum)) {
+    enum_vals <- as.character(unlist(k$enum))
+    if (!(as.character(k$default) %in% enum_vals)) {
+      stop(sprintf("[gen_config] Knob '%s' default '%s' not in enum (%s).",
+                   k$name, as.character(k$default), paste(enum_vals, collapse = ", ")))
+    }
+  }
+}
+nm <- vapply(reg, function(k) as.character(k$name), "")
+cf <- vapply(reg, function(k) as.character(k$cli_flag), "")
+if (anyDuplicated(nm)) stop("[gen_config] Duplicate knob names: ", paste(unique(nm[duplicated(nm)]), collapse = ", "))
+if (anyDuplicated(cf)) stop("[gen_config] Duplicate cli_flag values: ", paste(unique(cf[duplicated(cf)]), collapse = ", "))
 esc <- function(x) gsub("'", "'\\\\''", as.character(x))
 
 # ---- 1. Shell knob registry (config/knobs.generated.sh) ----------------------
@@ -26,7 +46,7 @@ for (k in reg) {
     sprintf("KNOB_TYPE_%s='%s'",    k$name, esc(k$type)),
     sprintf("KNOB_DEFAULT_%s='%s'", k$name, esc(k$default)),
     sprintf("KNOB_BLANK_%s='%s'",   k$name, esc(k$blank)),
-    sprintf("KNOB_SCOPE_%s='%s'",   k$name, esc(k$scope))
+    sprintf("KNOB_CLI_%s='%s'",     k$name, esc(k$cli_flag))
   )
 }
 dir.create("config", recursive = TRUE, showWarnings = FALSE)
@@ -74,13 +94,12 @@ dir.create("docs", recursive = TRUE, showWarnings = FALSE)
 jsonlite::write_json(schema, "docs/routine_config.schema.json",
                      auto_unbox = TRUE, pretty = TRUE, null = "null")
 
-# ---- 3. Active default config JSON (config/config.json + config.json) --------
+# ---- 3. Active default config JSON (config/config.json) ---------------------
 default_cfg <- list()
 for (k in reg) {
   default_cfg[[k$name]] <- k$default
 }
 jsonlite::write_json(default_cfg, "config/config.json", auto_unbox = TRUE, pretty = TRUE)
-jsonlite::write_json(default_cfg, "config.json", auto_unbox = TRUE, pretty = TRUE)
 
-cat(sprintf("Wrote config/knobs.generated.sh (%d knobs), docs/routine_config.schema.json, config/config.json, and config.json\n", length(reg)))
+cat(sprintf("Wrote config/knobs.generated.sh (%d knobs), docs/routine_config.schema.json, and config/config.json\n", length(reg)))
 

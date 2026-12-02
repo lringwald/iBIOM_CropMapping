@@ -61,12 +61,23 @@ if (isTRUE(use_unified_spatial_map)) {
       "terra_globiom"
     )
   )
+  data.table::setindex(master_grid_1km, nuts0_id)
   message(sprintf("  [03_load_shared] Loaded unified 1 km master mapping: %s cells across %d NUTS0 countries",
                   format(nrow(master_grid_1km), big.mark = ","),
                   data.table::uniqueN(master_grid_1km$nuts0_id)))
 } else {
   check_file_hydrated(epic_map_path, check_magic = TRUE)
   check_file_hydrated(simu_shp_path, check_magic = FALSE)
+  if (exists("manifest_fallbacks", inherits = TRUE)) {
+    manifest_fallbacks[[length(manifest_fallbacks) + 1L]] <- new_fallback_entry(
+      stage = "03_load_shared", nuts0_id = "EU", year = paste(RUN_YEARS, collapse = ","),
+      kind = "legacy_eea_shapefile_fallback",
+      requested = master_spatial_map_pq_path,
+      used = paste(epic_map_path, simu_shp_path, sep = "; "),
+      affected_share = 1.0,
+      reason = "Unified master spatial mapping absent; fell back to legacy EEA/EUEPIC/5arcmin shapefiles"
+    )
+  }
 
   epic_shp <- readRDS(epic_map_path)
   coords <- sf::st_coordinates(epic_shp)
@@ -85,3 +96,56 @@ if (isTRUE(use_unified_spatial_map)) {
   if (is.na(simu_col)) stop("[03_load_shared] No SimU ID column found in ", simu_shp_path)
   simu_shp_all <- dplyr::select(simu_shp_all, simu_id = dplyr::all_of(simu_col))
 }
+
+## Pre-load EPIC & legacy GLOBIOM tables once across all countries (avoids 28x redundant RDS reads)
+shared_epic_yields    <- if (file.exists(epic_yields_path)) normalize_epic_tbl(epic_yields_path) else NULL
+shared_epic_vars      <- if (file.exists(epic_vars_path)) normalize_epic_tbl(epic_vars_path) else NULL
+shared_globiom_yields <- if (file.exists(globiom_yields_path)) normalize_epic_tbl(globiom_yields_path) else NULL
+shared_globiom_vars   <- if (file.exists(globiom_vars_path)) normalize_epic_tbl(globiom_vars_path) else NULL
+if (!is.null(master_grid_1km)) {
+  req_simus <- unique(as.character(data.table::fifelse(
+    !is.na(master_grid_1km$epic_simu_id),
+    master_grid_1km$epic_simu_id,
+    master_grid_1km$epic_simu_id_imputed
+  )))
+  if (!is.null(shared_epic_yields)) shared_epic_yields <- shared_epic_yields[simu_id %in% req_simus]
+  if (!is.null(shared_epic_vars))   shared_epic_vars   <- shared_epic_vars[simu_id %in% req_simus]
+  req_glob_simus <- unique(as.character(master_grid_1km$globiom_simu_id[!is.na(master_grid_1km$globiom_simu_id)]))
+  if (!is.null(shared_globiom_yields)) shared_globiom_yields <- shared_globiom_yields[simu_id %in% req_glob_simus]
+  if (!is.null(shared_globiom_vars))   shared_globiom_vars   <- shared_globiom_vars[simu_id %in% req_glob_simus]
+  rm(req_simus, req_glob_simus)
+}
+
+## Pre-load static dictionaries & AQUASTAT CSV once across all country x year iterations
+crop_mapping <- data.table::fread(crop_mapping_csv_path)
+names(crop_mapping)[1L] <- "CAPRI"
+crop_lookup <- load_lookup_csv(
+  crop_lookup_csv,
+  req_cols = c("crop_code", "crop_label", "crop_group", "epic_alias", "is_residual"),
+  key_cols = "crop_code"
+)
+aquastat_crosswalk <- load_lookup_csv(
+  aquastat_crosswalk_csv,
+  req_cols = c("aquastat_item", "crop_code", "mapping_tier")
+)
+lum_crop_classes <- load_lookup_csv(
+  lum_crop_classes_csv,
+  req_cols = c("lum_class", "mgmt_class", "globiom_tech", "is_irrigated"),
+  key_cols = "mgmt_class"
+)
+storm_prior_bands <- load_lookup_csv(
+  storm_prior_bands_csv,
+  req_cols = c("band_index", "capri_band_code"),
+  key_cols = "band_index"
+)
+crop_crosswalk_epic <- load_lookup_csv(
+  crop_crosswalk_epic_csv,
+  req_cols = c("crop_code", "epic_proxy_code", "rationale")
+)
+cropland_layer_catalogue <- load_lookup_csv(
+  cropland_layer_catalogue_csv,
+  req_cols = c("layer_key", "source_col", "variable_type", "value_semantics", "unit", "datatype", "nodata", "overview_resampling")
+)
+check_file_hydrated(aquastat_irri_path, check_magic = FALSE)
+shared_aquastat_irri <- utils::read.csv(aquastat_irri_path, stringsAsFactors = FALSE)
+shared_aquastat_irri$Area <- normalize_faostat_area_names(shared_aquastat_irri$Area)

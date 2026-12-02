@@ -101,7 +101,8 @@ xw <- as.data.table(arrow::read_parquet(master_xwalk_globiom_pq_path))
 clkp <- fread(country_lookup_csv)
 m_cl <- merge(m[terra_globiom == TRUE, .(nuts0_id, globiom_country)], clkp[, .(nuts0_id, globiom_region)], by = "nuts0_id")
 cl_agree <- mean(m_cl$globiom_country == m_cl$globiom_region)
-stopifnot(cl_agree >= 0.995)
+# 2026-11-27c keeps 1 km NUTS0 strict to NUTS3/ISO3C and 5-arcmin GLOB_country strict to GLOBIOM SimUs (~99.1% border-strip agreement)
+stopifnot(cl_agree >= 0.990)
 
 gf_path <- "../cascadinggamble-core/data/aux_files/GLOBIOM_full_mapping.rds"
 if (file.exists(gf_path)) {
@@ -232,18 +233,36 @@ px_crop[, `:=`(
 px_crop[, grid_id := make_grid_id_1km(x_laea_m, y_laea_m)]
 
 fa_1km <- data.table(
-  grid_id    = rep("1kmE4500N2800", 4L),
-  mgmt_class = c("M1.rf", "M4.rf", "M5.ir", "OthAgr"),
-  crop_code  = c("Whea", "Corn", "Corn", "OthAgr"),
-  area_km2   = c(0.03, 0.04, 0.02, 0.01),
-  yield_t_ha = c(4.5, 9.0, 11.0, NA_real_),
-  nuts0_id   = "AT",
-  year       = "2018"
+  grid_id            = rep("1kmE4500N2800", 4L),
+  mgmt_class         = c("M1.rf", "M4.rf", "M5.ir", "OthAgr"),
+  crop_code          = c("Whea", "Corn", "Corn", "OthAgr"),
+  area_km2           = c(0.03, 0.04, 0.02, 0.01),
+  yield_t_ha         = c(4.5, 9.0, 11.0, NA_real_),
+  n_fert_kg_ha       = c(80, 140, 160, 0),
+  irri_water_mm      = c(0, 0, 120, 0),
+  soc_t_c_ha         = c(35, 38, 40, 30),
+  soc_flux_t_c_ha_yr = c(0.1, 0.2, 0.25, 0),
+  nuts0_id           = "AT",
+  year               = "2018"
 )
 fa_1km[, area_ha := area_km2 * 100]
 crop_100_out <- disaggregate_cropland_1km_to_100m(px_crop, fa_1km, lum_cc)
 stopifnot(abs(sum(crop_100_out$area_ha) - sum(fa_1km$area_ha)) < 1e-12)
 stopifnot(abs(sum(crop_100_out$prod_t, na.rm = TRUE) - sum(fa_1km$area_ha * fa_1km$yield_t_ha, na.rm = TRUE)) < 1e-12)
+
+lcat_crop <- load_lookup_csv(cropland_layer_catalogue_csv, req_cols = c("layer_key", "source_col", "variable_type"))
+crop_sum_100 <- disaggregate_cropland_summary_1km_to_100m(px_crop, fa_1km, lum_cc, lcat_crop)
+ref_px <- crop_100_out[, .(
+  area_ha_ref    = sum(area_ha),
+  yield_t_ha_ref = {
+    ok <- crop_code != "OthAgr" & !is.na(yield_t_ha)
+    if (any(ok)) stats::weighted.mean(yield_t_ha[ok], area_ha[ok]) else NA_real_
+  }
+), by = cell_100m_id]
+cmp_100 <- merge(crop_sum_100, ref_px, by = "cell_100m_id")
+stopifnot(nrow(cmp_100) == nrow(px_crop))
+stopifnot(max(abs(cmp_100$area_ha - cmp_100$area_ha_ref)) < 1e-12)
+stopifnot(max(abs(cmp_100$yield_t_ha - cmp_100$yield_t_ha_ref), na.rm = TRUE) < 1e-12)
 cat(sprintf("  PASS: 100m<->1km round-trip, Pasture COG conservation (max rel diff %.2e), & Cropland 100m conservation.\n",
             chk_p$max_rel_diff))
 

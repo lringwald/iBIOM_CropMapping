@@ -11,8 +11,19 @@ tot_area   <- sum(dt_start$value)
 tot_target <- sum(targets_area$target_area_km2, na.rm = TRUE)
 
 ## 2. Safeguard infeasible global target sum (OthAgr < 0)
+tot_target_orig <- tot_target
 if (tot_area < tot_target && tot_target > 0) {
   warning("Problem with total area OthAgr smaller than 0! Scaling crop area targets proportionally to total cropland area.")
+  if (exists("curr_fallbacks", inherits = TRUE)) {
+    curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
+      stage = "09_area_matching", nuts0_id = curr_nuts0, year = curr_year,
+      kind = "target_area_rescaled_to_lum_cap",
+      requested = sprintf("%.2f km2", tot_target_orig),
+      used = sprintf("%.2f km2", tot_area),
+      affected_share = (tot_target_orig - tot_area) / tot_target_orig,
+      reason = "Sum of crop targets exceeded total LUM cropland area"
+    )
+  }
   targets_area$target_area_km2 <- targets_area$target_area_km2 * (tot_area / tot_target)
   tot_target <- sum(targets_area$target_area_km2, na.rm = TRUE)
 }
@@ -22,7 +33,7 @@ if (tot_target > tot_area && tot_target > 0) {
 }
 
 ds_targets <- data.frame(
-  year            = as.character(curr_year),
+  year            = rep(as.character(curr_year), nrow(targets_area)),
   crop_code       = as.character(targets_area$crop_code),
   target_area_km2 = as.numeric(targets_area$target_area_km2),
   stringsAsFactors = FALSE
@@ -73,6 +84,15 @@ if (nrow(active_targets) > 0L && nrow(active_start_areas) > 0L) {
         "[09_area_matching] Active crop '%s' has zero prior everywhere; assigning uniform prior 1e-6.",
         crop_nm
       ))
+      if (exists("curr_fallbacks", inherits = TRUE)) {
+        curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
+          stage = "09_area_matching", nuts0_id = curr_nuts0, year = curr_year,
+          kind = "zero_prior_uniform_fallback",
+          requested = crop_nm, used = "uniform 1e-6 prior",
+          affected_share = 1.0,
+          reason = "Active crop had zero spatial prior across country"
+        )
+      }
       grid_priors[to_class == crop_nm, value := 1e-6]
     }
   }

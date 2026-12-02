@@ -44,7 +44,8 @@ Provenance registry for all raw exogenous datasets shared across `iBIOM_CropMapp
 | :--- | :--- |
 | **Name / Provider** | FAOSTAT (Food and Agriculture Organization of the United Nations) — Domains `QCL`, `GLE`, `EMN`, `EK` |
 | **Access / Licence** | Bulk Europe downloads (`https://bulks-faostat.fao.org/production/*.zip`), archived read-only in `input/targets/pasture/faostat_raw/` (CC BY-NC-SA 3.0 IGO), processed via [`codes/support/prep_faostat_accounts.R`](codes/support/prep_faostat_accounts.R). |
-| **Files** | `Production_Crops_Livestock_E_Europe.zip`, `Emissions_livestock_E_Europe.zip`, `Environment_LivestockManure_E_Europe.zip`, `Environment_LivestockPatterns_E_Europe.zip`. |
+| **Temporal Averaging** | 5-year centered reference windows matching cropland `faostat_avg_1998_2002`: `2000` (`1998–2002`, note `BE`/`LU` average over available `2000–2002` post-union split), `2010` (`2008–2012`), and `2018` (`2016–2020`). Single-year snapshots `faostat_livestock_{2000,2010,2018}.{rds,csv}` are exported alongside `faostat_livestock_avg_{1998_2002,2008_2012,2016_2020}.{rds,csv,parquet}` (`Area, Item, Element, Unit, Mean_Value, ...`) and the `324`-row model accounting table `faostat_national_accounts.{parquet,rds}` (cattle LSU harmonized consistently to FAOSTAT `EK`: `0.90` EU-15 / `0.60` Eastern EU + MT; `0.10` sheep & goats). Cropland 5-year centered targets `faostat_avg_{1998_2002,2008_2012,2016_2020}.{rds,csv}` are reproducibly generated via [`codes/support/prep_cropland_faostat_targets.R`](codes/support/prep_cropland_faostat_targets.R) from `Production_Crops_Livestock_E_All_Data.zip` so all 28 EU-27+UK countries (including Cyprus, which UN geoscheme places in Western Asia) have year-matched targets. |
+| **Files** | `Production_Crops_Livestock_E_All_Data.zip`, `Production_Crops_Livestock_E_Europe.zip`, `Emissions_livestock_E_Europe.zip`, `Environment_LivestockManure_E_Europe.zip`, `Environment_LivestockPatterns_E_Europe.zip`. |
 
 ---
 

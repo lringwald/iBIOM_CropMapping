@@ -12,8 +12,15 @@ check_area_balance <- function(alloc_df, start_area, tol = 1e-6) {
     stop("[check_area_balance] Could not resolve area column in alloc_df or start_area.")
   }
 
+  if (anyNA(s_dt[[s_col]])) {
+    stop(sprintf("[check_area_balance] start_area column '%s' contains %d NA value(s).", s_col, sum(is.na(s_dt[[s_col]]))))
+  }
+  if (anyNA(a_dt[[a_col]])) {
+    stop(sprintf("[check_area_balance] alloc_df column '%s' contains %d NA value(s).", a_col, sum(is.na(a_dt[[a_col]]))))
+  }
+
   start <- s_dt[, .(start = sum(as.numeric(get(s_col)))), by = grid_id]
-  alloc <- a_dt[, .(alloc = sum(as.numeric(get(a_col)), na.rm = TRUE)), by = grid_id]
+  alloc <- a_dt[, .(alloc = sum(as.numeric(get(a_col)))), by = grid_id]
 
   cmp <- merge(start, alloc, by = "grid_id", all = TRUE)
   cmp[is.na(start), start := 0]

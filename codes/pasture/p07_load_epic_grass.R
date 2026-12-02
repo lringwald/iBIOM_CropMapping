@@ -12,22 +12,26 @@ if (nrow(temp_pasture) != n_before) {
                n_before, nrow(temp_pasture)))
 }
 
-temp_pasture[, epic_imputed := is.na(yldf_t_dm_ha)]
+req_epic_cols <- c(
+  "yldf_t_dm_ha", "ocpd_t_c_ha", "docpd_t_c_ha_yr", "nfert_kg_ha",
+  "fco_kg_c_ha", "rsdc_kg_c_ha", "nfert_org_est_kg_ha", "nfert_synth_est_kg_ha"
+)
+temp_pasture[, epic_imputed := Reduce(`|`, lapply(.SD, is.na)), .SDcols = req_epic_cols]
 n_imp       <- sum(temp_pasture$epic_imputed)
 imp_area_ha <- sum(temp_pasture$area_ha[temp_pasture$epic_imputed])
 imp_share   <- imp_area_ha / sum(temp_pasture$area_ha)
 
 if (n_imp > 0L) {
-  ctry_means <- temp_pasture[epic_imputed == FALSE, .(
-    yldf_c                  = stats::weighted.mean(yldf_t_dm_ha, area_ha, na.rm = TRUE),
-    ocpd_c                  = if (all(is.na(ocpd_t_c_ha))) NA_real_ else stats::weighted.mean(ocpd_t_c_ha, area_ha, na.rm = TRUE),
-    docpd_c                 = stats::weighted.mean(docpd_t_c_ha_yr, area_ha, na.rm = TRUE),
-    nfert_c                 = stats::weighted.mean(nfert_kg_ha, area_ha, na.rm = TRUE),
-    fco_c                   = stats::weighted.mean(fco_kg_c_ha, area_ha, na.rm = TRUE),
-    rsdc_c                  = stats::weighted.mean(rsdc_kg_c_ha, area_ha, na.rm = TRUE),
-    nfert_org_est_kg_ha_c   = stats::weighted.mean(nfert_org_est_kg_ha, area_ha, na.rm = TRUE),
-    nfert_synth_est_kg_ha_c = stats::weighted.mean(nfert_synth_est_kg_ha, area_ha, na.rm = TRUE),
-    grazing_mode_c          = grazing_mode[1L]
+  ctry_means <- temp_pasture[, .(
+    yldf_c                  = wm_safe(yldf_t_dm_ha, area_ha),
+    ocpd_c                  = wm_safe(ocpd_t_c_ha, area_ha),
+    docpd_c                 = wm_safe(docpd_t_c_ha_yr, area_ha),
+    nfert_c                 = wm_safe(nfert_kg_ha, area_ha),
+    fco_c                   = wm_safe(fco_kg_c_ha, area_ha),
+    rsdc_c                  = wm_safe(rsdc_kg_c_ha, area_ha),
+    nfert_org_est_kg_ha_c   = wm_safe(nfert_org_est_kg_ha, area_ha),
+    nfert_synth_est_kg_ha_c = wm_safe(nfert_synth_est_kg_ha, area_ha),
+    grazing_mode_c          = { gm <- grazing_mode[!is.na(grazing_mode)]; if (length(gm) > 0L) gm[1L] else NA_character_ }
   ), by = lum_class]
 
   temp_pasture <- merge(temp_pasture, ctry_means, by = "lum_class", all.x = TRUE)
@@ -35,15 +39,15 @@ if (n_imp > 0L) {
   temp_pasture <- merge(temp_pasture, lum_grass_legend[, .(lum_class = as.integer(lum_class), grazing_mode_leg = grazing_mode)], by = "lum_class", all.x = TRUE)
 
   temp_pasture[epic_imputed == TRUE, `:=`(
-    yldf_t_dm_ha          = fifelse(!is.na(yldf_c), yldf_c, yldf_eu),
-    ocpd_t_c_ha           = fifelse(!is.na(ocpd_c), ocpd_c, ocpd_eu),
-    docpd_t_c_ha_yr       = fifelse(!is.na(docpd_c), docpd_c, docpd_eu),
-    nfert_kg_ha           = fifelse(!is.na(nfert_c), nfert_c, nfert_eu),
-    fco_kg_c_ha           = fifelse(!is.na(fco_c), fco_c, fco_eu),
-    rsdc_kg_c_ha          = fifelse(!is.na(rsdc_c), rsdc_c, rsdc_eu),
-    nfert_org_est_kg_ha   = fifelse(!is.na(nfert_org_est_kg_ha_c), nfert_org_est_kg_ha_c, nfert_org_est_kg_ha_eu),
-    nfert_synth_est_kg_ha = fifelse(!is.na(nfert_synth_est_kg_ha_c), nfert_synth_est_kg_ha_c, nfert_synth_est_kg_ha_eu),
-    grazing_mode          = fifelse(!is.na(grazing_mode_c), grazing_mode_c, grazing_mode_leg)
+    yldf_t_dm_ha          = data.table::fcoalesce(yldf_t_dm_ha, yldf_c, yldf_eu),
+    ocpd_t_c_ha           = data.table::fcoalesce(ocpd_t_c_ha, ocpd_c, ocpd_eu),
+    docpd_t_c_ha_yr       = data.table::fcoalesce(docpd_t_c_ha_yr, docpd_c, docpd_eu),
+    nfert_kg_ha           = data.table::fcoalesce(nfert_kg_ha, nfert_c, nfert_eu),
+    fco_kg_c_ha           = data.table::fcoalesce(fco_kg_c_ha, fco_c, fco_eu),
+    rsdc_kg_c_ha          = data.table::fcoalesce(rsdc_kg_c_ha, rsdc_c, rsdc_eu),
+    nfert_org_est_kg_ha   = data.table::fcoalesce(nfert_org_est_kg_ha, nfert_org_est_kg_ha_c, nfert_org_est_kg_ha_eu),
+    nfert_synth_est_kg_ha = data.table::fcoalesce(nfert_synth_est_kg_ha, nfert_synth_est_kg_ha_c, nfert_synth_est_kg_ha_eu),
+    grazing_mode          = data.table::fcoalesce(grazing_mode, grazing_mode_c, grazing_mode_leg)
   )]
 
   drop_tmp <- grep("_(c|eu|leg)$", names(temp_pasture), value = TRUE)

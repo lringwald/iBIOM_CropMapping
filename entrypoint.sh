@@ -37,15 +37,82 @@ is_task() { case " $TASKS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 [ -f config/knobs.generated.sh ] || { echo "ERROR: config/knobs.generated.sh missing. Run: Rscript tools/gen_config.R" >&2; exit 1; }
 . config/knobs.generated.sh
 
-# --- optional JSON config reader for non-env defaults ------------------------
-json_knob() {
-  local key="$1" cfg=""
-  [ -f config.json ] && cfg="config.json" || { [ -f config/config.json ] && cfg="config/config.json" || true; }
-  [ -z "$cfg" ] && return 1
+# --- parse CLI flags (--flag VALUE or --flag=VALUE) ---------------------------
+while [ "$#" -gt 0 ]; do
+  _arg="$1"
+  _flag=""
+  _val=""
+  _has_eq=0
+  case "$_arg" in
+    --*=*)
+      _flag="${_arg%%=*}"
+      _val="${_arg#*=}"
+      _has_eq=1
+      ;;
+    --*)
+      _flag="$_arg"
+      ;;
+    *)
+      echo "ERROR: unexpected argument '$_arg' (expected --flag value). Run --help for usage." >&2
+      exit 2
+      ;;
+  esac
+
+  _matched_knob=""
+  for n in "${KNOB_REGISTRY[@]}"; do
+    eval "_kcli=\${KNOB_CLI_$n-}"
+    if [ -n "$_kcli" ] && [ "$_kcli" = "$_flag" ]; then
+      _matched_knob="$n"
+      break
+    fi
+  done
+  if [ -z "$_matched_knob" ]; then
+    echo "ERROR: unknown option '$_flag'. Run --help for usage." >&2
+    exit 2
+  fi
+
+  if [ "$_has_eq" -eq 0 ]; then
+    if [ "$#" -lt 2 ]; then
+      echo "ERROR: option '$_flag' requires a value." >&2
+      exit 2
+    fi
+    _val="$2"
+    shift 2
+  else
+    shift 1
+  fi
+  printf -v "CLI_SET_${_matched_knob}" '%s' "1"
+  printf -v "CLI_VAL_${_matched_knob}" '%s' "$_val"
+done
+
+# --- validate & read optional JSON config for non-env defaults ---------------
+CFG_FILE=""
+if [ -f config.json ]; then
+  CFG_FILE="config.json"
+elif [ -f config/config.json ]; then
+  CFG_FILE="config/config.json"
+fi
+if [ -n "$CFG_FILE" ]; then
   if command -v jq >/dev/null 2>&1; then
-    jq -r --arg k "$key" 'if has($k) and .[$k] != null then .[$k] | tostring else empty end' "$cfg" 2>/dev/null
+    if ! jq empty "$CFG_FILE" >/dev/null 2>&1; then
+      echo "ERROR: malformed JSON in '$CFG_FILE'" >&2
+      exit 1
+    fi
   elif command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d.get(sys.argv[2]); print("" if v is None else str(v))' "$cfg" "$key" 2>/dev/null
+    if ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$CFG_FILE" >/dev/null 2>&1; then
+      echo "ERROR: malformed JSON in '$CFG_FILE'" >&2
+      exit 1
+    fi
+  fi
+fi
+
+json_knob() {
+  local key="$1"
+  [ -z "$CFG_FILE" ] && return 1
+  if command -v jq >/dev/null 2>&1; then
+    jq -r --arg k "$key" 'if has($k) and .[$k] != null then .[$k] | tostring else empty end' "$CFG_FILE"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d.get(sys.argv[2]); print("" if v is None else str(v))' "$CFG_FILE" "$key"
   else
     return 1
   fi
@@ -53,17 +120,19 @@ json_knob() {
 
 KN=(); KV=(); KS=()
 knob() {
-  local n="$1" env_var def blank v s jv
-  eval "env_var=\${KNOB_ENV_$n:-$n}; def=\${KNOB_DEFAULT_$n-}; blank=\${KNOB_BLANK_$n-}"
+  local n="$1" env_var def blank cli_set cli_val v s jv
+  eval "env_var=\${KNOB_ENV_$n:-$n}; def=\${KNOB_DEFAULT_$n-}; blank=\${KNOB_BLANK_$n-}; cli_set=\${CLI_SET_$n-}; cli_val=\${CLI_VAL_$n-}"
   v="${!env_var-}"
-  if [ -n "$v" ]; then
+  if [ "$cli_set" = "1" ]; then
+    v="$cli_val"; s="cli"
+  elif [ -n "$v" ]; then
     s="environment"
   elif [ -n "${!env_var+x}" ]; then
     v="$blank"; s="blank -> registry"
   else
-    jv="$(json_knob "$n" 2>/dev/null || true)"
+    jv="$(json_knob "$n" || true)"
     if [ -n "$jv" ] && [ "$jv" != "$def" ]; then
-      v="$jv"; s="config.json"
+      v="$jv"; s="$CFG_FILE"
     else
       v="$def"; s="default"
     fi
@@ -72,11 +141,38 @@ knob() {
   KN+=("$n"); KV+=("$v"); KS+=("$s")
 }
 
+set_knob_record() {
+  local target="$1" val="$2" src="$3" i
+  printf -v "$target" '%s' "$val"
+  for i in "${!KN[@]}"; do
+    if [ "${KN[$i]}" = "$target" ]; then
+      KV[$i]="$val"
+      KS[$i]="$src"
+    fi
+  done
+}
+
 for n in "${KNOB_REGISTRY[@]}"; do knob "$n"; done
 
-off() { case "$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')" in ""|0|no|off|false|auto|default) return 0;; *) return 1;; esac; }
-for b in USE_EUROSTAT_PRIORS EXPORT_SPATIAL SKIP_EXISTING TRIAL; do
-  if off "${!b:-}"; then eval "$b=0"; else eval "$b=1"; fi
+parse_bool() {
+  case "$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')" in
+    1|true|yes|on) printf '1' ;;
+    0|false|no|off|"") printf '0' ;;
+    *) return 1 ;;
+  esac
+}
+for b in USE_EUROSTAT_PRIORS EXPORT_SPATIAL SKIP_EXISTING TRIAL EXPORT_COUNTRY_GPKG EXPORT_COUNTRY_1KM_MULTIBAND_COG EXPORT_COUNTRY_100M_PARQUET EXPORT_CROPLAND_100M_PER_CROP GLOBIOM_TARGETS KEEP_INTERMEDIATES; do
+  if ! _norm_b="$(parse_bool "${!b-}")"; then
+    echo "ERROR: invalid boolean value '${!b-}' for knob '$b' (expected 1/0, true/false, yes/no, on/off)" >&2
+    exit 1
+  fi
+  if [ "$_norm_b" != "${!b-}" ]; then
+    _cur_src="normalized"
+    for i in "${!KN[@]}"; do
+      [ "${KN[$i]}" = "$b" ] && _cur_src="${KS[$i]} (normalized)"
+    done
+    set_knob_record "$b" "$_norm_b" "$_cur_src"
+  fi
 done
 
 if ! is_task "$TASK"; then
@@ -87,12 +183,14 @@ fi
 # --- normalize TRIAL and YEARS/COUNTRIES scope -------------------------------
 if [ "$TASK" = "trial" ] || [ "$TRIAL" = "1" ]; then
   if [ "$COUNTRIES" = "all" ] || [ -z "$COUNTRIES" ]; then
-    COUNTRIES="AT,NL,ES"
+    set_knob_record "COUNTRIES" "AT,NL,ES" "trial scope"
   fi
-  YEARS="2018"
+  if [ -z "$YEARS" ] || [ "$(printf '%s' "$YEARS" | tr 'A-Z' 'a-z')" = "all" ]; then
+    set_knob_record "YEARS" "2018" "trial scope"
+  fi
 fi
 if [ "$(printf '%s' "$YEARS" | tr 'A-Z' 'a-z')" = "all" ]; then
-  YEARS="2000,2010,2018"
+  set_knob_record "YEARS" "2000,2010,2018" "all-years scope"
 fi
 
 # --- multi-root storage resolution (WKUBE /mnt/wdrv -> local accli -> local) -
@@ -100,26 +198,17 @@ if [ ! -d "/mnt/wdrv" ]; then
   ACCLI_MNT="$HOME/accelerator/mnt/ibiom"
   if [ "$LUM_DIR" = "/mnt/wdrv/iBIOM_Explorer/Land_use_and_management" ]; then
     if [ -d "$ACCLI_MNT/iBIOM_Explorer/Land_use_and_management" ]; then
-      LUM_DIR="$ACCLI_MNT/iBIOM_Explorer/Land_use_and_management"
-      for i in "${!KN[@]}"; do
-        [ "${KN[$i]}" = "LUM_DIR" ] && KV[$i]="$LUM_DIR" && KS[$i]="local accli mount"
-      done
+      set_knob_record "LUM_DIR" "$ACCLI_MNT/iBIOM_Explorer/Land_use_and_management" "local accli mount"
     elif [ -d "input/LUM_data" ]; then
-      LUM_DIR="input/LUM_data"
-      for i in "${!KN[@]}"; do
-        [ "${KN[$i]}" = "LUM_DIR" ] && KV[$i]="$LUM_DIR" && KS[$i]="local input fallback"
-      done
+      set_knob_record "LUM_DIR" "input/LUM_data" "local input fallback"
     fi
   fi
   if [ "$SHARED_INPUT_DIR" = "/mnt/wdrv/Data/preprocessed_data/iBIOM_CropMapping_input" ]; then
     if [ -d "$ACCLI_MNT/Data/preprocessed_data/iBIOM_CropMapping_input" ]; then
-      SHARED_INPUT_DIR="$ACCLI_MNT/Data/preprocessed_data/iBIOM_CropMapping_input"
+      set_knob_record "SHARED_INPUT_DIR" "$ACCLI_MNT/Data/preprocessed_data/iBIOM_CropMapping_input" "local fallback"
     else
-      SHARED_INPUT_DIR="input"
+      set_knob_record "SHARED_INPUT_DIR" "input" "local fallback"
     fi
-    for i in "${!KN[@]}"; do
-      [ "${KN[$i]}" = "SHARED_INPUT_DIR" ] && KV[$i]="$SHARED_INPUT_DIR" && KS[$i]="local fallback"
-    done
   fi
 fi
 
@@ -132,7 +221,7 @@ if [ -n "$WORK_DIR" ] && [ -d "/mnt/wdrv" ] && [[ "$WORK_DIR" == /mnt/wdrv/* ]];
       rm -f "$OUTPUT_DIR"
     fi
   elif [ -d "$OUTPUT_DIR" ]; then
-    cp -an "$OUTPUT_DIR/." "$WORK_DIR/$OUTPUT_DIR/" 2>/dev/null || true
+    cp -an "$OUTPUT_DIR/." "$WORK_DIR/$OUTPUT_DIR/"
     rm -rf "$OUTPUT_DIR"
   fi
   if [ ! -e "$OUTPUT_DIR" ]; then
@@ -152,9 +241,12 @@ fi
 
 mkdir -p "$OUTPUT_DIR" "$OUTPUT_DIR/$RESULT_TAG"
 
-# Pin BLAS/OpenMP threads to 1
+# Pin BLAS/OpenMP threads to 1; pass NCORES to data.table & GDAL
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMEXPR_NUM_THREADS=1
-export LUM_DIR SHARED_INPUT_DIR GAMS_PATH TASK YEARS COUNTRIES RESULT_TAG OUTPUT_RESOLUTION
+export NCORES="${NCORES:-4}"
+export GDAL_NUM_THREADS="${GDAL_NUM_THREADS:-$NCORES}"
+export GDAL_CACHEMAX="${GDAL_CACHEMAX:-512}"
+export LUM_DIR SHARED_INPUT_DIR GAMS_PATH TASK YEARS COUNTRIES RESULT_TAG OUTPUT_DIR OUTPUT_RESOLUTION GAMMA_LEVEL KEEP_INTERMEDIATES
 
 # --- preserve local user_config.R if running outside container ---------------
 USER_CFG_BACKUP=""
@@ -198,24 +290,36 @@ fi
 R_EURO="$( [ "$USE_EUROSTAT_PRIORS" = "1" ] && echo TRUE || echo FALSE )"
 R_SPATIAL="$( [ "$EXPORT_SPATIAL" = "1" ] && echo TRUE || echo FALSE )"
 R_SKIP="$( [ "$SKIP_EXISTING" = "1" ] && echo TRUE || echo FALSE )"
+R_EXPORT_GPKG="$( [ "$EXPORT_COUNTRY_GPKG" = "1" ] && echo TRUE || echo FALSE )"
+R_EXPORT_MCOG="$( [ "$EXPORT_COUNTRY_1KM_MULTIBAND_COG" = "1" ] && echo TRUE || echo FALSE )"
+R_EXPORT_100M_PQ="$( [ "$EXPORT_COUNTRY_100M_PARQUET" = "1" ] && echo TRUE || echo FALSE )"
+R_EXPORT_100M_CROP="$( [ "$EXPORT_CROPLAND_100M_PER_CROP" = "1" ] && echo TRUE || echo FALSE )"
+R_GLOBIOM_TARGETS="$( [ "$GLOBIOM_TARGETS" = "1" ] && echo TRUE || echo FALSE )"
+R_KEEP_INTERM="$( [ "$KEEP_INTERMEDIATES" = "1" ] && echo TRUE || echo FALSE )"
 LOCAL_INPUT_DIR="$( [ -d input ] && echo "input" || echo "$SHARED_INPUT_DIR" )"
 
 cat > user_config.R <<EOF
 ##### AUTO-GENERATED BY entrypoint.sh — DO NOT EDIT BY HAND #####
 INPUT_DIR                   <- "$LOCAL_INPUT_DIR"
+OUTPUT_DIR                  <- "$OUTPUT_DIR"
 LUM_DIR                     <- "$LUM_DIR"
 SHARED_INPUT_DIR            <- "$SHARED_INPUT_DIR"
 GAMS_PATH                   <- "$GAMS_PATH"
 
-RESULT_TAG                  <- "$RESULT_TAG"
-RUN_YEARS                   <- $R_YEARS
-CROPLAND_COUNTRIES          <- $R_COUNTRIES
-GLOBIOM_targets             <- FALSE
-lum_crop_map                <- c(seq(2001, 2005, 1))
-FORCE_PREP                  <- $R_FORCE_PREP
-SKIP_EXISTING               <- $R_SKIP
-OUTPUT_RESOLUTION           <- "$OUTPUT_RESOLUTION"
-EXPORT_CROPLAND_SPATIAL     <- $R_SPATIAL
+RESULT_TAG                       <- "$RESULT_TAG"
+RUN_YEARS                        <- $R_YEARS
+CROPLAND_COUNTRIES               <- $R_COUNTRIES
+GLOBIOM_targets                  <- $R_GLOBIOM_TARGETS
+lum_crop_map                     <- c(seq(2001, 2005, 1))
+FORCE_PREP                       <- $R_FORCE_PREP
+SKIP_EXISTING                    <- $R_SKIP
+OUTPUT_RESOLUTION                <- "$OUTPUT_RESOLUTION"
+KEEP_INTERMEDIATES               <- $R_KEEP_INTERM
+EXPORT_CROPLAND_SPATIAL          <- $R_SPATIAL
+EXPORT_COUNTRY_GPKG              <- $R_EXPORT_GPKG
+EXPORT_COUNTRY_1KM_MULTIBAND_COG <- $R_EXPORT_MCOG
+EXPORT_COUNTRY_100M_PARQUET      <- $R_EXPORT_100M_PQ
+EXPORT_CROPLAND_100M_PER_CROP    <- $R_EXPORT_100M_CROP
 
 PASTURE_RESULT_TAG          <- "$RESULT_TAG"
 PASTURE_RUN_YEARS           <- $R_YEARS
@@ -224,6 +328,7 @@ lum_grass_map               <- 15:25
 LIVESTOCK_ACCOUNTING_SOURCE <- "$LIVESTOCK_SOURCE"
 FAOSTAT_EMISSION_SOURCE     <- "$EMISSION_SOURCE"
 USE_EUROSTAT_PRIORS         <- $R_EURO
+GAMMA_LEVEL                 <- "$GAMMA_LEVEL"
 GWP_VERSION                 <- "$GWP_VERSION"
 EXPORT_PASTURE_SPATIAL      <- $R_SPATIAL
 EOF
@@ -248,21 +353,33 @@ for i in "${!KN[@]}"; do
 done
 echo "============================================================================="
 
-# Write atomic entrypoint manifest (safe against foreign-GID file ownership on /mnt/wdrv)
+# Write atomic entrypoint manifest (JSON-escaped, safe against foreign-GID ownership on /mnt/wdrv)
+json_esc() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "$s"
+}
 EP_MANIFEST="$OUTPUT_DIR/$RESULT_TAG/entrypoint_manifest.json"
 TMP_M="${TMPDIR:-/tmp}/ep_manifest.$$.json"
-{
+if {
   printf '{\n  "started_utc": "%s",\n  "build_id": "%s",\n  "git_commit": "%s",\n  "task": "%s",\n  "knobs": {\n' \
-    "$(date -u +%FT%TZ)" "$BUILD_ID" "$GIT_COMMIT" "$TASK"
+    "$(json_esc "$(date -u +%FT%TZ)")" "$(json_esc "$BUILD_ID")" "$(json_esc "$GIT_COMMIT")" "$(json_esc "$TASK")"
   for i in "${!KN[@]}"; do
     printf '    "%s": {"value": "%s", "source": "%s"}%s\n' \
-      "${KN[$i]}" "${KV[$i]}" "${KS[$i]}" "$([ $i -lt $(( ${#KN[@]} - 1 )) ] && echo ,)"
+      "$(json_esc "${KN[$i]}")" "$(json_esc "${KV[$i]}")" "$(json_esc "${KS[$i]}")" "$([ "$i" -lt $(( ${#KN[@]} - 1 )) ] && echo ,)"
   done
   printf '  }\n}\n'
-} > "$TMP_M" 2>/dev/null || true
-rm -f "$EP_MANIFEST" 2>/dev/null || true
-if [ -f "$TMP_M" ] && : 2>/dev/null > "$EP_MANIFEST"; then
-  cat "$TMP_M" > "$EP_MANIFEST" || true
+} > "$TMP_M"; then
+  rm -f "$EP_MANIFEST" 2>/dev/null || true
+  if ! cat "$TMP_M" > "$EP_MANIFEST"; then
+    echo "WARNING: failed to write entrypoint manifest to $EP_MANIFEST" >&2
+  fi
+else
+  echo "WARNING: failed to stage temporary entrypoint manifest $TMP_M" >&2
 fi
 rm -f "$TMP_M" 2>/dev/null || true
 
@@ -276,6 +393,7 @@ case "$TASK" in
     Rscript main_pasture.R
     ;;
   cropland)
+    Rscript codes/pasture/p00_check_env.R
     Rscript main.R
     ;;
   all)

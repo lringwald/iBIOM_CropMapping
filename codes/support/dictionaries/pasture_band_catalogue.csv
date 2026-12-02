@@ -1,25 +1,29 @@
-band_index,band_name,variable_type,value_semantics,unit,datatype,nodata,description
-1,area_ha,extensive,area,ha,FLT4S,-9999,Total managed pasture and grassland area (LUM 15-25) per 1 km EEA pixel
-2,yldf_t_dm_ha,intensive,rate,t DM/ha/yr,FLT4S,-9999,Area-weighted mean EPIC dry-matter forage yield across LUM 15-25
-3,forage_dm_t,extensive,mass,t DM/yr,FLT4S,-9999,Total annual dry-matter forage production on managed pasture and grassland
-4,lsu_total,extensive,count,LSU,FLT4S,-9999,Total sustained ruminant Livestock Units allocated via endogenous grazing feed coefficient
-5,heads_total,extensive,count,heads,FLT4S,-9999,Total downscaled ruminant heads across all four species
-6,dairy_cattle_heads,extensive,count,heads,FLT4S,-9999,Downscaled dairy cattle population (heads)
-7,non_dairy_cattle_heads,extensive,count,heads,FLT4S,-9999,Downscaled non-dairy cattle population (heads)
-8,sheep_heads,extensive,count,heads,FLT4S,-9999,Downscaled sheep population (heads)
-9,goats_heads,extensive,count,heads,FLT4S,-9999,Downscaled goats population (heads)
-10,milk_t,extensive,mass,t/yr,FLT4S,-9999,Total reconciled raw milk production from cattle sheep and goats
-11,meat_t,extensive,mass,t carcass/yr,FLT4S,-9999,Total reconciled carcass meat production from cattle sheep and goats
-12,ch4_enteric_t,extensive,mass,t CH4/yr,FLT4S,-9999,Downscaled enteric fermentation methane emissions
-13,ch4_manure_mgt_t,extensive,mass,t CH4/yr,FLT4S,-9999,Downscaled manure management methane emissions
-14,n2o_manure_mgt_total_t,extensive,mass,t N2O/yr,FLT4S,-9999,Downscaled direct and indirect manure management nitrous oxide emissions
-15,n2o_pasture_prp_total_t,extensive,mass,t N2O/yr,FLT4S,-9999,Downscaled direct and indirect nitrous oxide emissions from manure deposited on pasture
-16,n2o_manure_applied_total_t,extensive,mass,t N2O/yr,FLT4S,-9999,Downscaled direct and indirect nitrous oxide emissions from manure applied to soils
-17,n2o_synth_fert_total_t,extensive,mass,t N2O/yr,FLT4S,-9999,Land-level direct and indirect nitrous oxide emissions from residual synthetic mineral N (LUM 15-22)
-18,co2_soc_t,extensive,mass,t CO2/yr,FLT4S,-9999,Land-level soil organic carbon CO2 flux (-docpd * area * 44/12; negative = sink)
-19,ghg_livestock_co2e_t,extensive,mass,t CO2e/yr,FLT4S,-9999,Total livestock CH4 and N2O emissions in CO2 equivalents (configured GWP100)
-20,ghg_pasture_soil_co2e_t,extensive,mass,t CO2e/yr,FLT4S,-9999,Total land-level pasture soil CO2e balance (co2_soc_t + n2o_synth_fert CO2e)
-21,ghg_total_co2e_t,extensive,mass,t CO2e/yr,FLT4S,-9999,Combined livestock and pasture soil net GHG balance
-22,ocpd_t_c_ha,intensive,stock,t C/ha,FLT4S,-9999,Area-weighted mean EPIC initial topsoil organic carbon stock
-23,docpd_t_c_ha_yr,intensive,flux,t C/ha/yr,FLT4S,-9999,Area-weighted mean EPIC 20-year annual soil organic carbon change
-24,nfert_kg_ha,intensive,rate,kg N/ha/yr,FLT4S,-9999,Area-weighted mean EPIC synthetic + manure total N rate
+band_index,band_name,variable_type,value_semantics,unit,datatype,nodata,overview_resampling,description
+1,area_ha,extensive,area,ha,FLT4S,-9999,AVERAGE,Total managed pasture and grassland area (LUM 15-25) per 1 km EEA pixel
+2,yldf_t_dm_ha,intensive,rate,t DM/ha/yr,FLT4S,-9999,AVERAGE,Area-weighted mean EPIC dry-matter forage yield across LUM 15-25
+3,forage_dm_t,extensive,mass,t DM/yr,FLT4S,-9999,AVERAGE,Total annual dry-matter forage production on managed pasture and grassland
+4,lsu_total,extensive,count,LSU,FLT4S,-9999,AVERAGE,Total ruminant Livestock Units allocated via national spatial carrying-capacity proxy (forage/gamma_c; not a comprehensive feed balance)
+5,dairy_cattle_lsu,extensive,count,LSU,FLT4S,-9999,AVERAGE,Downscaled dairy cattle population (Livestock Units)
+6,non_dairy_cattle_lsu,extensive,count,LSU,FLT4S,-9999,AVERAGE,Downscaled non-dairy cattle population (Livestock Units)
+7,sheep_lsu,extensive,count,LSU,FLT4S,-9999,AVERAGE,Downscaled sheep population (Livestock Units)
+8,goats_lsu,extensive,count,LSU,FLT4S,-9999,AVERAGE,Downscaled goats population (Livestock Units)
+9,heads_total,extensive,count,heads,FLT4S,-9999,AVERAGE,Total downscaled ruminant heads across all four species
+10,dairy_cattle_heads,extensive,count,heads,FLT4S,-9999,AVERAGE,Downscaled dairy cattle population (heads)
+11,non_dairy_cattle_heads,extensive,count,heads,FLT4S,-9999,AVERAGE,Downscaled non-dairy cattle population (heads)
+12,sheep_heads,extensive,count,heads,FLT4S,-9999,AVERAGE,Downscaled sheep population (heads)
+13,goats_heads,extensive,count,heads,FLT4S,-9999,AVERAGE,Downscaled goats population (heads)
+14,milk_t,extensive,mass,t/yr,FLT4S,-9999,AVERAGE,Total reconciled raw milk production from cattle sheep and goats
+15,meat_t,extensive,mass,t carcass/yr,FLT4S,-9999,AVERAGE,Total reconciled carcass meat production from cattle sheep and goats
+16,ch4_enteric_t,extensive,mass,t CH4/yr,FLT4S,-9999,AVERAGE,Downscaled enteric fermentation methane emissions
+17,ch4_manure_mgt_t,extensive,mass,t CH4/yr,FLT4S,-9999,AVERAGE,Downscaled manure management methane emissions
+18,n2o_manure_mgt_total_t,extensive,mass,t N2O/yr,FLT4S,-9999,AVERAGE,Downscaled direct and indirect manure management nitrous oxide emissions
+19,n2o_pasture_prp_total_t,extensive,mass,t N2O/yr,FLT4S,-9999,AVERAGE,Downscaled direct and indirect nitrous oxide emissions from manure deposited on pasture
+20,n2o_manure_applied_total_t,extensive,mass,t N2O/yr,FLT4S,-9999,AVERAGE,Downscaled direct and indirect nitrous oxide emissions from manure applied to soils
+21,n2o_synth_fert_total_t,extensive,mass,t N2O/yr,FLT4S,-9999,AVERAGE,Land-level direct and indirect nitrous oxide emissions from residual synthetic mineral N (LUM 15-22)
+22,co2_soc_t,extensive,mass,t CO2/yr,FLT4S,-9999,AVERAGE,Land-level soil organic carbon CO2 flux (-docpd * area * 44/12; negative = sink)
+23,ghg_livestock_co2e_t,extensive,mass,t CO2e/yr,FLT4S,-9999,AVERAGE,Total livestock CH4 and N2O emissions in CO2 equivalents (configured GWP100)
+24,ghg_pasture_soil_co2e_t,extensive,mass,t CO2e/yr,FLT4S,-9999,AVERAGE,Total land-level pasture soil CO2e balance (co2_soc_t + n2o_synth_fert CO2e)
+25,ghg_total_co2e_t,extensive,mass,t CO2e/yr,FLT4S,-9999,AVERAGE,Combined livestock and pasture soil net GHG balance
+26,ocpd_t_c_ha,intensive,stock,t C/ha,FLT4S,-9999,AVERAGE,Area-weighted mean EPIC initial topsoil organic carbon stock
+27,docpd_t_c_ha_yr,intensive,flux,t C/ha/yr,FLT4S,-9999,AVERAGE,Area-weighted mean EPIC 20-year annual soil organic carbon change
+28,nfert_kg_ha,intensive,rate,kg N/ha/yr,FLT4S,-9999,AVERAGE,Area-weighted mean EPIC synthetic + manure total N rate

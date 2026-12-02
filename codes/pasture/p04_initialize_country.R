@@ -8,22 +8,30 @@ country_label <- if (nrow(c_row) == 1L) c_row$country_label[1L] else as.characte
 lum_file <- resolve_lum_raster(curr_year, lum_dir = lum_dir_resolved, input_dir = INPUT_DIR, must_exist = TRUE)
 check_file_hydrated(lum_file, check_magic = TRUE)
 
-curr_lum_source <- list(
-  file                  = lum_file,
-  basename              = basename(lum_file),
-  is_ibiom_explorer_cog = grepl("^ibiom_LUM_europe_100m_", basename(lum_file))
-)
 message(sprintf("  [p04] LUM layer: %s", lum_file))
 
-curr_ledger    <- list()
-curr_fallbacks <- list()
+if (!exists("curr_fallbacks", inherits = FALSE)) curr_fallbacks <- list()
+curr_ledger <- list()
 
 curr_grid <- grid_1km_all[nuts0_id == curr_nuts0]
 if (nrow(curr_grid) == 0L) {
   stop(sprintf("[p04] No 1 km grid cells found for nuts0_id='%s'.", curr_nuts0))
 }
 
-foreign_nuts2 <- curr_grid[substr(nuts2_id, 1L, 2L) != curr_nuts0]
+if ("epic_simu_imputed" %in% names(curr_grid)) {
+  n_simu_imp <- sum(isTRUE(curr_grid$epic_simu_imputed) | (!is.na(curr_grid$epic_simu_imputed) & curr_grid$epic_simu_imputed))
+  if (n_simu_imp > 0L) {
+    curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
+      stage = "p04_initialize", nuts0_id = curr_nuts0, year = curr_year,
+      kind = "epic_simu_nn_imputed", requested = "direct 1 km EPIC SimUID",
+      used = sprintf("%d coastal/buffer cells via epic_simu_id_imputed", n_simu_imp),
+      affected_share = n_simu_imp / nrow(curr_grid),
+      reason = "Master spatial mapping used nearest-neighbor epic_simu_id_imputed on border/coastal cells"
+    )
+  }
+}
+
+foreign_nuts2 <- curr_grid[is.na(nuts2_id) | substr(nuts2_id, 1L, 2L) != curr_nuts0]
 if (nrow(foreign_nuts2) > 0L) {
   curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
     stage = "p04_initialize", nuts0_id = curr_nuts0, year = curr_year,
@@ -53,4 +61,4 @@ curr_eurostat_milk <- eurostat_priors$nuts2_milk[nuts0_id == curr_nuts0 & year =
 curr_eurostat_mfa  <- eurostat_priors$nat_mfa[nuts0_id == curr_nuts0 & year == curr_year]
 
 message(sprintf("  [p04] %s (%s): %d grid cells, %.2f M LSU (FAOSTAT)",
-                curr_nuts0, curr_year, nrow(curr_grid), sum(curr_accounts$lsu) / 1e6))
+                curr_nuts0, curr_year, nrow(curr_grid), sum(curr_accounts$lsu, na.rm = TRUE) / 1e6))

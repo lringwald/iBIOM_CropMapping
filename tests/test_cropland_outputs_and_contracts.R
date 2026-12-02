@@ -38,6 +38,8 @@ make_cell_poly <- function(x, y, res = 1000) {
 env <- new.env(parent = globalenv())
 env$RESULT_TAG                   <- tag
 env$EXPORT_CROPLAND_SPATIAL      <- TRUE
+env$EXPORT_COUNTRY_GPKG          <- TRUE
+env$EXPORT_COUNTRY_1KM_MULTIBAND_COG <- TRUE
 env$extra_vars                   <- c("n_fert_kg_ha", "irri_water_mm", "soc_t_c_ha", "soc_flux_t_c_ha_yr")
 env$country_lookup_csv           <- "./codes/support/dictionaries/country_nuts0_lookup.csv"
 env$crop_lookup_csv              <- "./codes/support/dictionaries/crop_lookup.csv"
@@ -201,6 +203,47 @@ for (nm in c("alloc", "crop_summary", "irri_summary")) {
   stopifnot(file.exists(paste0(pq_p, ".json")))
 }
 
+## Verify Stage 13 EU 1 km single-band + dual-hierarchy + per-crop intensive COGs & JSON sidecars
+ras_1k_dir <- file.path(out_root, "raster_res", "1km")
+h_area_f <- file.path(ras_1k_dir, sprintf("%s_cropland_area_ha_hierarchy_europe_1km_2000.tif", tag))
+h_prod_f <- file.path(ras_1k_dir, sprintf("%s_cropland_production_t_hierarchy_europe_1km_2000.tif", tag))
+y_crop_f <- file.path(ras_1k_dir, sprintf("%s_cropland_yield_t_ha_by_crop_europe_1km_2000.tif", tag))
+a_ind_f  <- file.path(ras_1k_dir, sprintf("%s_cropland_area_ha_europe_1km_2000.tif", tag))
+stopifnot(
+  !file.exists(file.path(out_root, "raster_res", sprintf("%s_cropland_europe_1km_2000.tif", tag))),
+  file.exists(a_ind_f), file.exists(h_area_f), file.exists(h_prod_f), file.exists(y_crop_f),
+  file.exists(paste0(a_ind_f, ".json")), file.exists(paste0(h_area_f, ".json")),
+  file.exists(paste0(h_prod_f, ".json")), file.exists(paste0(y_crop_f, ".json"))
+)
+
+r_ha <- terra::rast(h_area_f)
+stopifnot(identical(names(r_ha), c(
+  "cropland_total_area_ha",
+  "cropland_other_agri_area_ha", "cropland_rainfed_med_area_ha", "cropland_rainfed_vlo_area_ha",
+  "cropland_other_agri_OthAgr_area_ha", "cropland_rainfed_med_Corn_area_ha", "cropland_rainfed_vlo_Whea_area_ha"
+)))
+stopifnot(all(get_cog_band_units(h_area_f) == "ha"))
+stopifnot(!file.exists(paste0(h_area_f, ".aux.json")), !file.exists(paste0(h_area_f, ".aux.xml")))
+stopifnot(abs(as.numeric(terra::global(r_ha[["cropland_total_area_ha"]], "sum", na.rm = TRUE)[1, 1]) - 800) < 1e-3)
+stopifnot(identical(jsonlite::fromJSON(paste0(h_area_f, ".json"))$validation$status, "PASS"))
+
+r_hp <- terra::rast(h_prod_f)
+stopifnot(identical(names(r_hp), c(
+  "cropland_total_production_t",
+  "cropland_rainfed_med_production_t", "cropland_rainfed_vlo_production_t",
+  "cropland_rainfed_med_Corn_production_t", "cropland_rainfed_vlo_Whea_production_t"
+)))
+stopifnot(all(get_cog_band_units(h_prod_f) == "t"))
+stopifnot(!file.exists(paste0(h_prod_f, ".aux.json")), !file.exists(paste0(h_prod_f, ".aux.xml")))
+stopifnot(abs(as.numeric(terra::global(r_hp[["cropland_total_production_t"]], "sum", na.rm = TRUE)[1, 1]) - 3040) < 1e-2)
+stopifnot(identical(jsonlite::fromJSON(paste0(h_prod_f, ".json"))$validation$status, "PASS"))
+
+r_yc <- terra::rast(y_crop_f)
+stopifnot(identical(names(r_yc), c("yield_t_ha", "yield_t_ha_Corn", "yield_t_ha_Whea")))
+stopifnot(all(get_cog_band_units(y_crop_f) == "t/ha"))
+stopifnot(!file.exists(paste0(y_crop_f, ".aux.json")), !file.exists(paste0(y_crop_f, ".aux.xml")))
+stopifnot(any(grepl("LAYOUT=COG", terra::describe(y_crop_f), fixed = TRUE)))
+
 sys.source("./codes/14_plot_results.R", envir = env)
 plot_png <- file.path(out_root, "plot", "cropland_target_comparison.png")
 stopifnot(file.exists(plot_png), file.info(plot_png)$size > 1000)
@@ -217,6 +260,23 @@ rep_md   <- file.path(out_root, "report", sprintf("%s_cropland_run_report.md", t
 rep_html <- file.path(out_root, "report", sprintf("%s_cropland_run_report.html", tag))
 rep_objs <- file.path(out_root, "report", "cropland_report_objects.rds")
 stopifnot(file.exists(rep_md), file.exists(rep_html), file.exists(rep_objs))
+rep_objs_r <- readRDS(rep_objs)
+stopifnot(all(c("na_country", "irri_miss", "shift_watch", "vars_country") %in% names(rep_objs_r)))
+md_txt   <- paste(readLines(rep_md, warn = FALSE), collapse = "\n")
+stopifnot(
+  grepl("## 4. Additional Variables", md_txt, fixed = TRUE),
+  grepl("FTN (kg N/ha)", md_txt, fixed = TRUE),
+  grepl("OCPD/dOCPD missing (% area)", md_txt, fixed = TRUE),
+  grepl("**Watch list", md_txt, fixed = TRUE)
+)
+if (file.exists(file.path(out_root, "report", "fig", "00_eu_overview.png"))) {
+  stopifnot(
+    file.exists(file.path(out_root, "report", "fig", "09_eu_water_soil_carbon.png")),
+    grepl("07_map_irrigation_fulfilment.png", md_txt, fixed = TRUE),
+    grepl("08_map_yield_shifter.png", md_txt, fixed = TRUE),
+    grepl("09_eu_water_soil_carbon.png", md_txt, fixed = TRUE)
+  )
+}
 html_txt <- paste(readLines(rep_html, warn = FALSE), collapse = "\n")
 stopifnot(grepl('src="fig/', html_txt, fixed = TRUE))
 stopifnot(!grepl('data:image/', html_txt, fixed = TRUE))

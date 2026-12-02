@@ -19,19 +19,60 @@ if (!exists("gwp_pair")) {
   gwp_pair <- resolve_gwp(GWP_VERSION, pasture_constants)
 }
 
-rep_dir <- file.path("output", PASTURE_RESULT_TAG, "report")
+out_base_p16 <- file.path(get_output_dir(), PASTURE_RESULT_TAG)
+rep_dir <- file.path(out_base_p16, "report")
 fig_dir <- file.path(rep_dir, "fig")
 dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
 
-agg_path      <- file.path("output", PASTURE_RESULT_TAG, "aggregated", sprintf("%s_pasture_aggregated.rds", PASTURE_RESULT_TAG))
-simu_path     <- file.path("output", PASTURE_RESULT_TAG, "simu_res", sprintf("%s_pasture_simu_res.rds", PASTURE_RESULT_TAG))
-perf_path     <- file.path(rep_dir, "pasture_performance_summary.rds")
-manifest_path <- file.path("output", PASTURE_RESULT_TAG, "pasture_run_manifest.rds")
+agg_path       <- file.path(out_base_p16, "aggregated", sprintf("%s_pasture_aggregated.rds", PASTURE_RESULT_TAG))
+simu_path      <- file.path(out_base_p16, "simu_res", sprintf("%s_pasture_simu_res.rds", PASTURE_RESULT_TAG))
+perf_path      <- file.path(rep_dir, "pasture_performance_summary.rds")
+man_rds_path   <- file.path(out_base_p16, "pasture_run_manifest.rds")
+man_json_path  <- file.path(out_base_p16, "pasture_run_manifest.json")
 
-agg  <- readRDS(agg_path)
-simu <- readRDS(simu_path)
-perf <- if (file.exists(perf_path)) readRDS(perf_path) else NULL
-man  <- readRDS(manifest_path)
+agg <- if (exists("agg_bundle", inherits = TRUE) && identical(agg_bundle$run_id, PASTURE_RESULT_TAG)) {
+  agg_bundle
+} else if (file.exists(agg_path)) {
+  readRDS(agg_path)
+} else {
+  agg_dir_p <- file.path(out_base_p16, "aggregated")
+  fb_pq <- file.path(agg_dir_p, sprintf("%s_pasture_fallbacks.parquet", PASTURE_RESULT_TAG))
+  ld_pq <- file.path(agg_dir_p, sprintf("%s_pasture_ledger.parquet", PASTURE_RESULT_TAG))
+  list(
+    run_id          = PASTURE_RESULT_TAG,
+    cell_all        = data.table::as.data.table(arrow::read_parquet(file.path(agg_dir_p, sprintf("%s_pasture_cell_all.parquet", PASTURE_RESULT_TAG)))),
+    species_all     = data.table::as.data.table(arrow::read_parquet(file.path(agg_dir_p, sprintf("%s_pasture_species_summary.parquet", PASTURE_RESULT_TAG)))),
+    country_all     = data.table::as.data.table(arrow::read_parquet(file.path(agg_dir_p, sprintf("%s_pasture_country_summary.parquet", PASTURE_RESULT_TAG)))),
+    nuts2_gamma_all = data.table::as.data.table(arrow::read_parquet(file.path(agg_dir_p, sprintf("%s_pasture_nuts2_gamma.parquet", PASTURE_RESULT_TAG)))),
+    ledger          = if (file.exists(ld_pq)) data.table::as.data.table(arrow::read_parquet(ld_pq)) else data.table::data.table(),
+    fallbacks       = if (file.exists(fb_pq)) data.table::as.data.table(arrow::read_parquet(fb_pq)) else data.table::data.table()
+  )
+}
+simu <- if (exists("simu_bundle", inherits = TRUE) && identical(simu_bundle$run_id, PASTURE_RESULT_TAG)) {
+  simu_bundle
+} else if (file.exists(simu_path)) {
+  readRDS(simu_path)
+} else {
+  list(
+    run_id     = PASTURE_RESULT_TAG,
+    simu_total = data.table::as.data.table(arrow::read_parquet(file.path(out_base_p16, "simu_res", sprintf("%s_pasture_simu_total.parquet", PASTURE_RESULT_TAG))))
+  )
+}
+perf <- if (exists("perf_bundle", inherits = TRUE) && identical(perf_bundle$run_id, PASTURE_RESULT_TAG)) {
+  perf_bundle
+} else if (file.exists(perf_path)) {
+  readRDS(perf_path)
+} else {
+  warning(sprintf("[p16] Performance bundle not found (%s); report performance tables will show placeholder.", perf_path))
+  NULL
+}
+man <- if (exists("manifest", inherits = TRUE) && is.list(manifest) && identical(manifest$run_id, PASTURE_RESULT_TAG)) {
+  manifest
+} else if (file.exists(man_rds_path)) {
+  readRDS(man_rds_path)
+} else {
+  jsonlite::fromJSON(man_json_path)
+}
 
 if (!identical(agg$run_id, PASTURE_RESULT_TAG) || !identical(simu$run_id, PASTURE_RESULT_TAG) || !identical(man$run_id, PASTURE_RESULT_TAG)) {
   stop("[p16] Suite/run_id mismatch between aggregated, SimU, and manifest files.")
@@ -44,30 +85,52 @@ fmt      <- function(x, d = 0) formatC(x, format = "f", digits = d, big.mark = "
 pct      <- function(a, b) ifelse(b > 0, 100 * a / b, NA_real_)
 md_table <- function(df, align = NULL) paste(knitr::kable(df, format = "pipe", align = align), collapse = "\n")
 
-cell_all    <- copy(agg$cell_all)
+cell_all    <- data.table::as.data.table(agg$cell_all)
 species_all <- as_tibble(agg$species_all)
 country_all <- as_tibble(agg$country_all)
 ledger_all  <- as_tibble(agg$ledger)
 fallbacks   <- as_tibble(agg$fallbacks)
 run_years   <- paste(sort(unique(country_all$year)), collapse = ", ")
 
-fwrite(country_all, file.path(rep_dir, "country_summary.csv"))
-fwrite(species_all, file.path(rep_dir, "species_targets_fulfilment.csv"))
-fwrite(ledger_all,  file.path(rep_dir, "conservation_ledger.csv"))
-fwrite(fallbacks,   file.path(rep_dir, "fallbacks_log.csv"))
+write_csv_atomic(country_all, file.path(rep_dir, "country_summary.csv"))
+write_csv_atomic(species_all, file.path(rep_dir, "species_targets_fulfilment.csv"))
+write_csv_atomic(ledger_all,  file.path(rep_dir, "conservation_ledger.csv"))
+write_csv_atomic(fallbacks,   file.path(rep_dir, "fallbacks_log.csv"))
+if (!is.null(agg$nuts2_gamma_all) && nrow(agg$nuts2_gamma_all) > 0L) {
+  write_csv_atomic(as_tibble(agg$nuts2_gamma_all), file.path(rep_dir, "nuts2_gamma_summary.csv"))
+}
+gamma_level_rep <- if ("gamma_level" %in% names(country_all) && any(!is.na(country_all$gamma_level))) {
+  as.character(stats::na.omit(country_all$gamma_level)[1L])
+} else if (exists("GAMMA_LEVEL", inherits = TRUE)) {
+  tolower(as.character(GAMMA_LEVEL)[1L])
+} else {
+  "nuts0"
+}
 
-eu_totals <- country_all %>%
+latest_year <- max(sort(unique(as.character(country_all$year))))
+eu_totals_by_year <- country_all %>%
+  group_by(year) %>%
   summarise(
     n_countries = n(),
     pasture_mha = sum(pasture_area_ha) / 1e6,
     forage_mt   = sum(forage_dm_t) / 1e6,
     lsu_m       = sum(lsu_total) / 1e6,
-    milk_mt     = sum(species_all$milk_t_alloc, na.rm = TRUE) / 1e6,
-    meat_kt     = sum(species_all$meat_t_alloc, na.rm = TRUE) / 1e3,
     ghg_lsk_mt  = sum(ghg_livestock_co2e_t) / 1e6,
     ghg_soil_mt = sum(ghg_pasture_soil_co2e_t) / 1e6,
-    ghg_tot_mt  = sum(ghg_total_co2e_t) / 1e6
+    ghg_tot_mt  = sum(ghg_total_co2e_t) / 1e6,
+    .groups     = "drop"
+  ) %>%
+  left_join(
+    species_all %>%
+      group_by(year) %>%
+      summarise(
+        milk_mt = sum(milk_t_alloc, na.rm = TRUE) / 1e6,
+        meat_kt = sum(meat_t_alloc, na.rm = TRUE) / 1e3,
+        .groups = "drop"
+      ),
+    by = "year"
   )
+eu_totals <- eu_totals_by_year %>% filter(year == latest_year) %>% slice(1L)
 
 max_ledger_err <- max(abs(ledger_all$rel_diff), na.rm = TRUE)
 
@@ -79,6 +142,7 @@ report_objects <- list(
   engine_cascade_core = man$engine_cascade_core,
   created_utc         = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
   eu_totals           = eu_totals,
+  eu_totals_by_year   = eu_totals_by_year,
   max_ledger_err      = max_ledger_err,
   country_all         = country_all,
   species_all         = species_all,
@@ -89,32 +153,45 @@ report_objects <- list(
 )
 save_rds_atomic(report_objects, file.path(rep_dir, "pasture_report_objects.rds"))
 
-## 1. 1 km EU Overview Map & Production/Soil Map
+## 1. 1 km EU Overview Map & Production/Soil Map (anchored to latest reference year if multi-year)
 maps_ok <- requireNamespace("giscoR", quietly = TRUE) && requireNamespace("sf", quietly = TRUE)
-eu_bg   <- if (maps_ok) tryCatch(giscoR::gisco_get_countries(region = "Europe"), error = function(e) NULL) else NULL
+eu_bg <- if (maps_ok) {
+  tryCatch(giscoR::gisco_get_countries(region = "Europe"), error = function(e) {
+    warning(sprintf("[p16] giscoR EU boundary lookup failed; omitting EU overview maps: %s", conditionMessage(e)))
+    NULL
+  })
+} else {
+  NULL
+}
 maps_ok <- !is.null(eu_bg)
 
 if (maps_ok) {
   bg <- sf::st_transform(eu_bg, 3035)
-  map_dt <- cell_all[, .(
+  map_cell <- cell_all[as.character(year) == latest_year]
+  km_res <- if (nrow(map_cell) > 25000L) 5L else 1L
+  cell_area_km2 <- km_res * km_res
+  grid_m <- km_res * 1000
+  half_m <- grid_m / 2
+  map_dt <- map_cell[, .(
     area_ha          = sum(area_ha),
     forage_dm_t      = sum(forage_dm_t),
     lsu_total        = sum(lsu_total),
     milk_t           = sum(milk_t),
     meat_t           = sum(meat_t),
     co2_soc_t        = sum(co2_soc_t),
-    ghg_total_co2e_t = sum(ghg_total_co2e_t),
-    x                = x_laea_m[1L] + 500,
-    y                = y_laea_m[1L] + 500
-  ), by = grid_id]
+    ghg_total_co2e_t = sum(ghg_total_co2e_t)
+  ), by = .(
+    x = floor(x_laea_m / grid_m) * grid_m + half_m,
+    y = floor(y_laea_m / grid_m) * grid_m + half_m
+  )]
   map_dt[, `:=`(
-    pasture_pct = pmin(100, area_ha),
+    pasture_pct = pmin(100, area_ha / cell_area_km2),
     yldf_ha     = forage_dm_t / area_ha,
     lsu_ha      = lsu_total / area_ha,
     ghg_co2e_ha = ghg_total_co2e_t / area_ha,
     soc_co2_ha  = co2_soc_t / area_ha,
-    milk_km2    = milk_t,
-    meat_km2    = meat_t
+    milk_km2    = milk_t / cell_area_km2,
+    meat_km2    = meat_t / cell_area_km2
   )]
 
   xr   <- range(map_dt$x); yr <- range(map_dt$y)
@@ -158,11 +235,11 @@ if (maps_ok) {
 
   fig00 <- (p1 | p2) / (p3 | p4) +
     plot_annotation(
-      title = sprintf("Downscaled Pasture & Livestock Overview (%s, 1 km, run %s)", run_years, PASTURE_RESULT_TAG),
-      caption = sprintf("Working draft | Commit %s | Grazing coef gamma_c = EPIC Forage / FAOSTAT LSU", substr(man$git_commit, 1, 7)),
+      title = sprintf("Downscaled Pasture & Livestock Overview (%s, 1 km, run %s)", latest_year, PASTURE_RESULT_TAG),
+      caption = sprintf("Working draft | Commit %s | Spatial carrying-capacity proxy gamma_c = EPIC Forage / FAOSTAT LSU", substr(man$git_commit, 1, 7)),
       theme = theme(plot.title = element_text(face = "bold", size = 13))
     )
-  ggsave(file.path(fig_dir, "00_eu_pasture_overview.png"), fig00, width = 12, height = 9.5, dpi = 220, bg = "white")
+  ggsave_atomic(file.path(fig_dir, "00_eu_pasture_overview.png"), fig00, width = 12, height = 9.5, dpi = 220, bg = "white")
 
   p5 <- ov_panel(pmin(milk_km2, mk_cap),
                  scale_fill_distiller(palette = "Blues", direction = 1, limits = c(0, mk_cap), name = "t/km^2"),
@@ -176,71 +253,100 @@ if (maps_ok) {
                  "Pasture SOC CO2 flux (- = uptake)")
   fig01 <- (p5 | p6 | p7) +
     plot_annotation(
-      title = sprintf("Milk, Meat & Pasture Soil Carbon Flux (%s, 1 km, run %s)", run_years, PASTURE_RESULT_TAG),
+      title = sprintf("Milk, Meat & Pasture Soil Carbon Flux (%s, 1 km, run %s)", latest_year, PASTURE_RESULT_TAG),
       theme = theme(plot.title = element_text(face = "bold", size = 13))
     )
-  ggsave(file.path(fig_dir, "01_eu_production_and_soil.png"), fig01, width = 16, height = 5.4, dpi = 220, bg = "white")
+  ggsave_atomic(file.path(fig_dir, "01_eu_production_and_soil.png"), fig01, width = 16, height = 5.4, dpi = 220, bg = "white")
 }
 
-perf_plot_src <- file.path("output", PASTURE_RESULT_TAG, "plot", "pasture_independent_performance.png")
+perf_plot_src <- file.path(out_base_p16, "plot", "pasture_independent_performance.png")
 if (file.exists(perf_plot_src)) {
-  file.copy(perf_plot_src, file.path(fig_dir, "02_independent_performance_checks.png"), overwrite = TRUE)
+  copy_file_atomic(perf_plot_src, file.path(fig_dir, "02_independent_performance_checks.png"))
 }
 
-coef_df <- country_all %>%
-  select(
-    nuts0_id,
-    `Total gamma_c (LUM 15-25 / LSU)`       = grazing_feed_coef_t_dm_lsu,
-    `Direct Pasture gamma_c (15-18, 23-25)` = direct_grazing_coef_t_lsu,
-    `Eurostat MF1222 / LSU`                 = mfa_grazed_per_lsu
-  ) %>%
-  pivot_longer(-nuts0_id, names_to = "Benchmark", values_to = "t_dm_lsu")
-fig03 <- ggplot(coef_df, aes(x = nuts0_id, y = t_dm_lsu, fill = Benchmark)) +
-  geom_col(position = position_dodge(width = 0.65), width = 0.55) +
-  labs(title = sprintf("Endogenous grazing feed coefficient vs Eurostat EW-MFA MF1222 (%s)", run_years),
-       x = "Country", y = "t DM / LSU / yr", fill = NULL) +
-  theme_bw() + theme(legend.position = "bottom")
-ggsave(file.path(fig_dir, "03_grazing_feed_coefficient_comparison.png"), fig03, width = 9.5, height = 5, dpi = 220, bg = "white")
+multi_yr_p <- n_distinct(country_all$year) > 1L
 
-ghg_stack <- cell_all %>%
-  group_by(nuts0_id) %>%
-  summarise(
-    `Enteric CH4`      = sum(ch4_enteric_t) * gwp_pair[["ch4"]] / 1e6,
-    `Manure Mgt CH4`   = sum(ch4_manure_mgt_t) * gwp_pair[["ch4"]] / 1e6,
-    `Manure Mgt N2O`   = sum(n2o_manure_mgt_total_t) * gwp_pair[["n2o"]] / 1e6,
-    `Pasture PRP N2O`  = sum(n2o_pasture_prp_total_t) * gwp_pair[["n2o"]] / 1e6,
-    `Manure Appl N2O`  = sum(n2o_manure_applied_total_t) * gwp_pair[["n2o"]] / 1e6,
-    `Synth N Fert N2O` = sum(n2o_synth_fert_total_t) * gwp_pair[["n2o"]] / 1e6,
-    `Pasture SOC CO2`  = sum(co2_soc_t) / 1e6,
-    .groups = "drop"
-  ) %>%
-  pivot_longer(-nuts0_id, names_to = "Source", values_to = "Mt_CO2e")
+coef_plot_src <- file.path(out_base_p16, "plot", "grazing_feed_coef_and_mfa.png")
+if (file.exists(coef_plot_src)) {
+  copy_file_atomic(coef_plot_src, file.path(fig_dir, "03_grazing_feed_coefficient_comparison.png"))
+} else {
+  lum_rng_p16 <- if (exists("lum_grass_map", inherits = TRUE) && length(lum_grass_map) > 0L) paste(range(lum_grass_map), collapse = "-") else "15-25"
+  lbl_tot_p16 <- sprintf("Total gamma_c (LUM %s / LSU)", lum_rng_p16)
+  coef_df <- country_all %>%
+    select(
+      nuts0_id, year,
+      !!lbl_tot_p16                       := grazing_feed_coef_t_dm_lsu,
+      `Direct Pasture gamma_c (grazed)`    = direct_grazing_coef_t_lsu,
+      `Eurostat MF1222 / LSU`              = mfa_grazed_per_lsu
+    ) %>%
+    pivot_longer(-c(nuts0_id, year), names_to = "Benchmark", values_to = "t_dm_lsu")
+  fig03 <- ggplot(coef_df, aes(x = nuts0_id, y = t_dm_lsu, fill = Benchmark)) +
+    geom_col(position = position_dodge(width = 0.65), width = 0.55) +
+    labs(title = sprintf("Endogenous grazing feed coefficient vs Eurostat EW-MFA MF1222 (%s)", run_years),
+         subtitle = "National spatial carrying-capacity proxy (LSU a pixel can sustain), not a comprehensive physiological feed parameter",
+         x = "Country", y = "t DM / LSU / yr", fill = NULL) +
+    theme_bw() + theme(legend.position = "bottom")
+  if (multi_yr_p) fig03 <- fig03 + facet_wrap(~ year, scales = "free_y")
+  ggsave_atomic(file.path(fig_dir, "03_grazing_feed_coefficient_comparison.png"), fig03, width = 9.5, height = 5, dpi = 220, bg = "white")
+}
+
+ghg_raw <- cell_all[, .(
+  ch4_ent = sum(ch4_enteric_t),
+  ch4_mms = sum(ch4_manure_mgt_t),
+  n2o_mms = sum(n2o_manure_mgt_total_t),
+  n2o_prp = sum(n2o_pasture_prp_total_t),
+  n2o_app = sum(n2o_manure_applied_total_t),
+  n2o_syn = sum(n2o_synth_fert_total_t),
+  co2_soc = sum(co2_soc_t)
+), by = .(nuts0_id, year)]
+ghg_wide <- ghg_raw[, .(
+  nuts0_id           = nuts0_id,
+  year               = year,
+  `Enteric CH4`      = ch4_ent * gwp_pair[["ch4"]] / 1e6,
+  `Manure Mgt CH4`   = ch4_mms * gwp_pair[["ch4"]] / 1e6,
+  `Manure Mgt N2O`   = n2o_mms * gwp_pair[["n2o"]] / 1e6,
+  `Pasture PRP N2O`  = n2o_prp * gwp_pair[["n2o"]] / 1e6,
+  `Manure Appl N2O`  = n2o_app * gwp_pair[["n2o"]] / 1e6,
+  `Synth N Fert N2O` = n2o_syn * gwp_pair[["n2o"]] / 1e6,
+  `Pasture SOC CO2`  = co2_soc / 1e6
+)]
+ghg_stack <- data.table::melt(
+  ghg_wide,
+  id.vars         = c("nuts0_id", "year"),
+  variable.name   = "Source",
+  value.name      = "Mt_CO2e",
+  variable.factor = FALSE
+)
+rm(ghg_raw, ghg_wide)
 
 fig04_left <- ggplot(ghg_stack, aes(x = nuts0_id, y = Mt_CO2e, fill = Source)) +
   geom_col() +
   geom_hline(yintercept = 0, colour = "black", linewidth = 0.3) +
   labs(title = sprintf("Full GHG budget by pathway (Mt CO2e, %s)", GWP_VERSION), x = "Country", y = "Mt CO2e/yr") +
   theme_bw() + theme(legend.position = "bottom")
+if (multi_yr_p) fig04_left <- fig04_left + facet_wrap(~ year, scales = "free_y")
 
 unf_comp <- species_all %>%
-  group_by(nuts0_id) %>%
+  group_by(nuts0_id, year) %>%
   summarise(
     `FAO TIER 1` = sum(ch4_enteric_fao_t + ch4_manure_mgt_fao_t, na.rm = TRUE) / 1e3,
-    `UNFCCC`     = sum(ch4_enteric_unfccc_t + ch4_manure_mgt_unfccc_t, na.rm = TRUE) / 1e3,
+    `UNFCCC`     = if (all(is.na(ch4_enteric_unfccc_t) & is.na(ch4_manure_mgt_unfccc_t))) NA_real_ else sum(ch4_enteric_unfccc_t + ch4_manure_mgt_unfccc_t, na.rm = TRUE) / 1e3,
     .groups = "drop"
   ) %>%
-  pivot_longer(-nuts0_id, names_to = "Inventory", values_to = "kt_CH4")
+  pivot_longer(-c(nuts0_id, year), names_to = "Inventory", values_to = "kt_CH4")
 
 fig04_right <- ggplot(unf_comp, aes(x = nuts0_id, y = kt_CH4, fill = Inventory)) +
   geom_col(position = position_dodge(width = 0.65), width = 0.55) +
   labs(title = "CH4 (Enteric + Manure Mgt): FAO TIER 1 vs UNFCCC", x = "Country", y = "kt CH4/yr", fill = NULL) +
   theme_bw() + theme(legend.position = "bottom")
+if (multi_yr_p) fig04_right <- fig04_right + facet_wrap(~ year, scales = "free_y")
 
 fig04 <- fig04_left | fig04_right
-ggsave(file.path(fig_dir, "04_ghg_breakdown_and_sources.png"), fig04, width = 13, height = 5.5, dpi = 220, bg = "white")
+ggsave_atomic(file.path(fig_dir, "04_ghg_breakdown_and_sources.png"), fig04, width = 13, height = 5.5, dpi = 220, bg = "white")
 
 ctry_md <- country_all %>% transmute(
   Country             = nuts0_id,
+  Year                = year,
   `Area (km2)`        = fmt(pasture_area_ha / 100),
   `Mean YLDF (t/ha)`  = fmt(mean_yldf_t_dm_ha, 2),
   `Forage (Mt DM)`    = fmt(forage_dm_t / 1e6, 2),
@@ -298,6 +404,7 @@ perf_simu_unf_md <- if (!is.null(perf)) {
 
 sp_md <- species_all %>% transmute(
   Country        = nuts0_id,
+  Year           = year,
   Species        = species,
   `Heads (k)`    = fmt(heads_alloc / 1e3, 1),
   `LSU (k)`      = fmt(lsu_alloc / 1e3, 1),
@@ -321,14 +428,14 @@ L <- c(
   "",
   "> **Document Tier: Working Draft** — Generated strictly from report bundle `pasture_report_objects.rds` and `pasture_run_manifest.rds`.",
   "",
-  sprintf("**Year(s):** %s &nbsp;|&nbsp; **Countries:** %d &nbsp;|&nbsp; **GWP:** %s (`CH4=%g`, `N2O=%g`) &nbsp;|&nbsp; **Report created:** %s",
-          run_years, eu_totals$n_countries, GWP_VERSION, gwp_pair[["ch4"]], gwp_pair[["n2o"]], format(Sys.Date())),
+  sprintf("**Year(s):** %s &nbsp;|&nbsp; **Countries:** %d &nbsp;|&nbsp; **Gamma level:** `%s` &nbsp;|&nbsp; **GWP:** %s (`CH4=%g`, `N2O=%g`) &nbsp;|&nbsp; **Report created:** %s",
+          run_years, eu_totals$n_countries, gamma_level_rep, GWP_VERSION, gwp_pair[["ch4"]], gwp_pair[["n2o"]], format(Sys.Date())),
   "",
   sprintf("**Code:** branch `%s`, commit `%s`%s",
           man$git_branch, substr(man$git_commit, 1, 7),
           if (isTRUE(man$git_dirty)) " (**uncommitted working-tree changes present during run**)" else ""),
   "",
-  "## 1. Summary",
+  sprintf("## 1. Summary%s", if (multi_yr_p) sprintf(" (Latest Year: %s)", latest_year) else ""),
   "",
   sprintf("* **Total pasture area (LUM %s):** %s Mha producing %s Mt DM of EPIC forage biomass.",
           paste(range(lum_grass_map), collapse = "-"), fmt(eu_totals$pasture_mha, 2), fmt(eu_totals$forage_mt, 2)),
@@ -342,13 +449,45 @@ L <- c(
   map_md("01_eu_production_and_soil.png", "Milk, Meat & Soil C Flux"),
   "## 2. Country Summary & Endogenous Grazing Feed Coefficient",
   "",
-  md_table(ctry_md, align = c("l", rep("r", ncol(ctry_md) - 1))),
+  if (identical(gamma_level_rep, "nuts2")) {
+    paste0(
+      "> **Methodological note (`GAMMA_LEVEL = \"nuts2\"`, Part A spatial proxy):** Regional ",
+      "`gamma_r = B_r / LSU_r` is calibrated per `NUTS2` from Eurostat FSS (`ef_lsk_*`) harmonized ",
+      "to `FAOSTAT_EK` LSU, clamped to `[0.25, 4.0] x gamma_c` (regions with `< 0.01%` forage share or ",
+      "absent from FSS fall back to national `gamma_c`), and renormalized to preserve exact national ",
+      "FAOSTAT LSU totals (audit table: `nuts2_gamma_summary.csv`). This remains a **spatial ",
+      "carrying-capacity proxy** restricted strictly to permanent managed grassland (`LUM 15-25`) rather than ",
+      "a full physiological feed balance — arable-ley/silage-dominated systems with tiny permanent-pasture ",
+      "footprints (notably Finland) therefore exhibit very low `gamma` and elevated per-ha stocking rates ",
+      "(Part B remains shelved in `docs/future_dev_subnational_feed_balance.md`)."
+    )
+  } else {
+    paste0(
+      "> **Methodological note (`gamma_c` spatial proxy):** `grazing_feed_coef_t_dm_lsu` ",
+      "(`gamma_c = sum(forage_dm_t) / LSU_c`) acts strictly as a **national spatial carrying-capacity proxy** ",
+      "estimating how many ruminant LSU a permanent grassland pixel (`LUM 15-25`) can sustain proportionally to EPIC ",
+      "pasture forage (`lsu_total = forage_dm_t / gamma_c`), **not** a comprehensive physiological ",
+      "feed-requirement parameter. Non-pasture feed (maize silage, arable temporary leys/green fodder, concentrates, and ",
+      "imported feed) is implicitly absorbed nationally rather than balanced regionally — arable-ley systems with tiny ",
+      "permanent-pasture footprints (notably Finland) therefore exhibit very low `gamma_c` and elevated per-ha stocking rates ",
+      "(Part A optional `GAMMA_LEVEL = \"nuts2\"` and shelved Part B are documented in ",
+      "`docs/future_dev_subnational_feed_balance.md`)."
+    )
+  },
+  "",
+  md_table(ctry_md, align = c("l", "l", rep("r", ncol(ctry_md) - 2))),
   "",
   "![Grazing feed coefficient vs MF1222](fig/03_grazing_feed_coefficient_comparison.png)",
   "",
   "## 3. Non-Self-Contained Performance Evaluation",
   "",
   map_md("02_independent_performance_checks.png", "Independent External & Sub-National Performance Benchmarks"),
+  if (identical(gamma_level_rep, "nuts2")) {
+    "> *Note (`GAMMA_LEVEL = \"nuts2\"`): Eurostat FSS (`ef_lsk_*`) NUTS2 totals inform regional `gamma_r` row margins, so Section 3.1/3.2 NUTS2 LSU agreement reflects calibrated alignment rather than out-of-sample validation; `agr_r_milkpr`, `simu_id` EPIC benchmarks, and UNFCCC remain independent.*"
+  } else {
+    NULL
+  },
+  if (identical(gamma_level_rep, "nuts2")) "" else NULL,
   "### 3.1 Sub-National NUTS2 Livestock Allocation vs. Eurostat FSS (`ef_lsk_*`) & Baselines",
   "",
   md_table(perf_lsk_md, align = c("l", rep("r", ncol(perf_lsk_md) - 1))),
@@ -363,7 +502,7 @@ L <- c(
   "",
   "### 3.4 Species Allocation Summary",
   "",
-  md_table(sp_md, align = c("l", "l", rep("r", ncol(sp_md) - 2))),
+  md_table(sp_md, align = c("l", "l", "l", rep("r", ncol(sp_md) - 3))),
   "",
   "## 4. Full GHG Emissions Breakdown",
   "",
@@ -377,8 +516,8 @@ L <- c(
   "",
   "### 5.2 Resolved Configuration & Software",
   "",
-  sprintf("* `INPUT_DIR = \"%s\"`, `LIVESTOCK_ACCOUNTING_SOURCE = \"%s\"`, `FAOSTAT_EMISSION_SOURCE = \"%s\"`, `USE_EUROSTAT_PRIORS = %s`, `GWP_VERSION = \"%s\"`, `lum_grass_map = %s`",
-          INPUT_DIR, LIVESTOCK_ACCOUNTING_SOURCE, FAOSTAT_EMISSION_SOURCE, USE_EUROSTAT_PRIORS, GWP_VERSION, paste(range(lum_grass_map), collapse = ":")),
+  sprintf("* `INPUT_DIR = \"%s\"`, `LIVESTOCK_ACCOUNTING_SOURCE = \"%s\"`, `FAOSTAT_EMISSION_SOURCE = \"%s\"`, `USE_EUROSTAT_PRIORS = %s`, `GAMMA_LEVEL = \"%s\"`, `GWP_VERSION = \"%s\"`, `lum_grass_map = %s`",
+          INPUT_DIR, LIVESTOCK_ACCOUNTING_SOURCE, FAOSTAT_EMISSION_SOURCE, USE_EUROSTAT_PRIORS, gamma_level_rep, GWP_VERSION, paste(range(lum_grass_map), collapse = ":")),
   sprintf("* `%s`, `terra %s`, `sf %s`, `data.table %s`, `eurostat %s`, `arrow %s`",
           R.version.string, as.character(packageVersion("terra")), as.character(packageVersion("sf")),
           as.character(packageVersion("data.table")), as.character(packageVersion("eurostat")), as.character(packageVersion("arrow"))),

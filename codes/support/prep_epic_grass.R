@@ -92,7 +92,6 @@ assert_contract(
                    "nfert_org_est_kg_ha", "nfert_synth_est_kg_ha")
 )
 
-save_rds_atomic(epic_grass, epic_grass_rds_path)
 save_parquet_atomic(epic_grass, epic_grass_pq_path)
 write_output_sidecar(
   data_path    = epic_grass_pq_path,
@@ -148,6 +147,14 @@ epic_simu_ref <- Reduce(
   list(aux_dt[, c("simu_id", "epic_managed_grass_ha", "epic_unmanaged_26_ha", "epic_total_grass_ha", x_cols), with = FALSE],
        r_yl, r_oc, r_nf, r_fc, r_rs)
 )
+n_nonfin_ocpd_ref <- sum(!is.finite(epic_simu_ref$ocpd_ref_t_c_ha))
+n_na_docpd_ref <- sum(!is.finite(epic_simu_ref$docpd_ref_t_c_ha_yr))
+if (n_nonfin_ocpd_ref > 0L) {
+  message(sprintf("[prep_epic_grass] %d SimU rows have non-finite ocpd_ref_t_c_ha (preserved as NA_real_).", n_nonfin_ocpd_ref))
+}
+if (n_na_docpd_ref > 0L) {
+  message(sprintf("[prep_epic_grass] Replacing %d non-finite docpd_ref_t_c_ha_yr values with 0.", n_na_docpd_ref))
+}
 epic_simu_ref[!is.finite(ocpd_ref_t_c_ha), ocpd_ref_t_c_ha := NA_real_]
 epic_simu_ref[!is.finite(docpd_ref_t_c_ha_yr), docpd_ref_t_c_ha_yr := 0]
 epic_simu_ref[, forage_dm_ref_t := epic_total_grass_ha * yldf_ref_t_dm_ha]
@@ -162,7 +169,6 @@ assert_contract(
   non_neg_cols = c("epic_managed_grass_ha", "epic_unmanaged_26_ha", "epic_total_grass_ha", "yldf_ref_t_dm_ha", "forage_dm_ref_t")
 )
 
-save_rds_atomic(epic_simu_ref, epic_grass_ref_rds_path)
 save_parquet_atomic(epic_simu_ref, epic_grass_ref_pq_path)
 write_output_sidecar(
   data_path    = epic_grass_ref_pq_path,

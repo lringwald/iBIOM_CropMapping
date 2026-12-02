@@ -1,29 +1,46 @@
 ##### CODE 07: EPIC & legacy GLOBIOM matching — yields and additional variables per 1 km cell x mgmt x crop
 
-## Map EPIC crop codes -> canonical GLOBIOM crop_code (using FAO_eurostat_EPIC_GLOBIOM_crop_mapping + crop_lookup aliases)
-if (file.exists(epic_crop_mapping_r_path)) {
+## Map EPIC crop codes -> canonical GLOBIOM crop_code (combining authoritative crop_lookup + external mapping if present)
+ep_parts <- list(
+  crop_lookup[!is.na(crop_code) & crop_code != "OthAgr", .(epic_crop_code = as.character(crop_code), crop_code = as.character(crop_code))]
+)
+if ("epic_code" %in% names(crop_lookup)) {
+  ep_parts[[length(ep_parts) + 1L]] <- crop_lookup[
+    !is.na(epic_code) & nzchar(epic_code) & !is.na(crop_code) & crop_code != "OthAgr",
+    .(epic_crop_code = as.character(epic_code), crop_code = as.character(crop_code))
+  ]
+}
+if ("epic_alias" %in% names(crop_lookup)) {
+  ep_parts[[length(ep_parts) + 1L]] <- crop_lookup[
+    !is.na(epic_alias) & nzchar(epic_alias) & !is.na(crop_code),
+    .(epic_crop_code = as.character(epic_alias), crop_code = as.character(crop_code))
+  ]
+}
+if (exists("epic_crop_mapping_r_path", inherits = TRUE) && nzchar(epic_crop_mapping_r_path) && file.exists(epic_crop_mapping_r_path)) {
   map_env <- new.env(parent = baseenv())
   sys.source(epic_crop_mapping_r_path, envir = map_env)
-  ep_tbl <- data.table::as.data.table(map_env$eurostat_GLOBIOM_mapping)[
+  ep_ext <- data.table::as.data.table(map_env$eurostat_GLOBIOM_mapping)[
     , .(epic_crop_code = as.character(EPIC_abr), crop_code = as.character(GLOBIOM_abr))
   ]
   alias_dt <- crop_lookup[!is.na(epic_alias) & nzchar(epic_alias), .(epic_alias = as.character(epic_alias), canonical_code = as.character(crop_code))]
   for (k in seq_len(nrow(alias_dt))) {
-    ep_tbl[crop_code == alias_dt$epic_alias[k], crop_code := alias_dt$canonical_code[k]]
+    ep_ext[crop_code == alias_dt$epic_alias[k], crop_code := alias_dt$canonical_code[k]]
   }
-  ep_tbl <- unique(ep_tbl[!is.na(epic_crop_code) & !is.na(crop_code)])
-} else {
-  ep_tbl <- rbind(
-    crop_lookup[!is.na(crop_code) & crop_code != "OthAgr", .(epic_crop_code = as.character(crop_code), crop_code = as.character(crop_code))],
-    crop_lookup[!is.na(epic_alias) & nzchar(epic_alias), .(epic_crop_code = as.character(epic_alias), crop_code = as.character(crop_code))]
-  )
-  ep_tbl <- unique(ep_tbl)
+  ep_parts[[length(ep_parts) + 1L]] <- ep_ext[!is.na(epic_crop_code) & !is.na(crop_code)]
 }
+ep_tbl <- unique(data.table::rbindlist(ep_parts, use.names = TRUE))
+ep_tbl <- unique(ep_tbl[!is.na(epic_crop_code) & nzchar(epic_crop_code) & !is.na(crop_code)])
 
 ## 1 km cell -> EPIC SimUID mapping (unified master mapping or legacy shapefile fallback)
+cg_active <- NULL
 if (exists("curr_grid", inherits = TRUE) && !is.null(curr_grid) && nrow(curr_grid) > 0L) {
+  cg_active <- if (exists("unique_grid_ids", inherits = TRUE) && length(unique_grid_ids) > 0L) {
+    curr_grid[grid_id %in% unique_grid_ids]
+  } else {
+    curr_grid
+  }
   epic_mapping <- unique(
-    curr_grid[, .(
+    cg_active[, .(
       grid_id = as.character(grid_id),
       simu_id = as.character(data.table::fifelse(!is.na(epic_simu_id), epic_simu_id, epic_simu_id_imputed))
     )][!is.na(simu_id)],
@@ -41,23 +58,13 @@ if (exists("curr_grid", inherits = TRUE) && !is.null(curr_grid) && nrow(curr_gri
   ][, .(grid_id = as.character(grid_id), simu_id = as.character(simu_id))]
 }
 
-## Helper to normalize external prepared EPIC / GLOBIOM tables cleanly
-normalize_epic_tbl <- function(path) {
-  check_file_hydrated(path, check_magic = TRUE)
-  dt <- standardize_crop_columns(standardize_spatial_keys(readRDS(path)))
-  if ("CROP" %in% names(dt) && !"epic_crop_code" %in% names(dt)) {
-    data.table::setnames(dt, "CROP", "epic_crop_code")
-  }
-  if ("simu_id" %in% names(dt)) dt[, simu_id := as.character(simu_id)]
-  if ("mgmt_class" %in% names(dt)) dt[, mgmt_class := as.character(mgmt_class)]
-  if ("epic_crop_code" %in% names(dt)) dt[, epic_crop_code := as.character(epic_crop_code)]
-  if ("crop_code" %in% names(dt)) dt[, crop_code := as.character(crop_code)]
-  dt
+## Load EPIC 1 km yields (reuse preloaded shared tables from stage 03 if available)
+req_epic_simus <- unique(epic_mapping$simu_id)
+yldg_data <- if (exists("shared_epic_yields", inherits = TRUE) && !is.null(shared_epic_yields)) {
+  data.table::copy(shared_epic_yields[simu_id %in% req_epic_simus])
+} else {
+  normalize_epic_tbl(epic_yields_path)[simu_id %in% req_epic_simus]
 }
-
-## Load EPIC 1 km yields
-yldg_data <- normalize_epic_tbl(epic_yields_path)
-yldg_data <- yldg_data[simu_id %in% unique(epic_mapping$simu_id)]
 
 final_yields_dt <- merge(
   epic_mapping,
@@ -66,10 +73,10 @@ final_yields_dt <- merge(
   all = TRUE,
   allow.cartesian = TRUE
 )
+rm(yldg_data)
 
 ## Fill EEA cells whose SimU lacked direct EPIC rows using regional mean by mgmt_class x epic_crop_code
-missing_rows <- final_yields_dt[is.na(mgmt_class) & is.na(epic_crop_code), .(grid_id, simu_id)]
-missing_rows <- unique(missing_rows)
+missing_rows <- unique(final_yields_dt[is.na(mgmt_class) & is.na(epic_crop_code), .(grid_id, simu_id)])
 if (nrow(missing_rows) > 0L) {
   avg_yields <- final_yields_dt[
     !is.na(mgmt_class) & !is.na(epic_crop_code) & !is.na(yield_t_ha),
@@ -85,7 +92,19 @@ if (nrow(missing_rows) > 0L) {
       ),
       use.names = TRUE
     )
+    if (exists("curr_fallbacks", inherits = TRUE)) {
+      curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
+        stage = "07_load_epic", nuts0_id = curr_nuts0, year = curr_year,
+        kind = "epic_missing_simu_country_mean_imputed",
+        requested = "exact EPIC SimUID yields per cell",
+        used = sprintf("%d missing cell(s) filled from country mean", nrow(missing_rows)),
+        affected_share = nrow(missing_rows) / max(1L, nrow(epic_mapping)),
+        reason = "Cropland cell SimUID absent from EPIC_yields"
+      )
+    }
   } else {
+    warning(sprintf("[07_load_epic] %s (%s): %d cell(s) lack EPIC SimUID yields and country mean is empty; dropping missing cells.",
+                    curr_nuts0, curr_year, nrow(missing_rows)))
     final_yields_dt <- final_yields_dt[!is.na(mgmt_class) & !is.na(epic_crop_code)]
   }
 }
@@ -98,9 +117,9 @@ final_yields_dt <- final_yields_dt[
 ]
 
 ## GLOBIOM SimUID mapping (unified master mapping or legacy 5-arcmin shapefile fallback)
-if (exists("curr_grid", inherits = TRUE) && !is.null(curr_grid) && nrow(curr_grid) > 0L) {
+if (!is.null(cg_active) && nrow(cg_active) > 0L) {
   simu_mapping <- unique(
-    curr_grid[
+    cg_active[
       terra_globiom == TRUE & !is.na(globiom_simu_id),
       .(grid_id = as.character(grid_id), simu_id = as.character(globiom_simu_id))
     ]
@@ -116,8 +135,13 @@ if (exists("curr_grid", inherits = TRUE) && !is.null(curr_grid) && nrow(curr_gri
 
 ## Fallback yields for crops without EPIC coverage from legacy GLOBIOM table
 new_yield_avail <- unique(final_yields_dt$crop_code)
-old_yields_dt <- normalize_epic_tbl(globiom_yields_path)
-old_yields_dt <- old_yields_dt[!crop_code %in% new_yield_avail]
+old_yields_dt <- if (exists("shared_globiom_yields", inherits = TRUE) && !is.null(shared_globiom_yields)) {
+  data.table::copy(shared_globiom_yields[!crop_code %in% new_yield_avail])
+} else if (exists("globiom_yields_path", inherits = TRUE) && nzchar(globiom_yields_path) && file.exists(globiom_yields_path)) {
+  normalize_epic_tbl(globiom_yields_path)[!crop_code %in% new_yield_avail]
+} else {
+  data.table::data.table()
+}
 
 if (nrow(old_yields_dt) > 0L && nrow(simu_mapping) > 0L) {
   old_joined <- merge(
@@ -132,72 +156,132 @@ if (nrow(old_yields_dt) > 0L && nrow(simu_mapping) > 0L) {
     .(yield_t_ha = mean(yield_t_ha, na.rm = TRUE)),
     by = .(grid_id, mgmt_class, crop_code)
   ]
-  final_yields_dt <- data.table::rbindlist(list(final_yields_dt, old_joined), use.names = TRUE)
+  if (nrow(old_joined) > 0L) {
+    final_yields_dt <- data.table::rbindlist(list(final_yields_dt, old_joined), use.names = TRUE)
+    if (exists("curr_fallbacks", inherits = TRUE)) {
+      legacy_crops <- sort(unique(old_joined$crop_code))
+      curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
+        stage = "07_load_epic", nuts0_id = curr_nuts0, year = curr_year,
+        kind = "globiom_legacy_yield_fallback",
+        requested = "EPIC crop yields",
+        used = sprintf("legacy GLOBIOM yields for %s", paste(legacy_crops, collapse = ",")),
+        affected_share = length(legacy_crops) / max(1L, length(c(new_yield_avail, legacy_crops))),
+        reason = "Non-EPIC crop yields populated from cropyieldsOLD_GLOBIOM"
+      )
+    }
+  }
 }
+rm(old_yields_dt)
 final_yields_dt <- stats::na.omit(final_yields_dt)
-
-## Vectorized forward-fill (M1.rf -> M5.ir) then backward-fill (M5.ir -> M1.rf) across management classes
-ordered_mgmt <- c("M1.rf", "M2.rf", "M3.rf", "M4.rf", "M5.rf", "M5.ir")
-final_yields <- dplyr::as_tibble(final_yields_dt) %>%
-  tidyr::pivot_wider(names_from = mgmt_class, values_from = yield_t_ha) %>%
-  dplyr::select(dplyr::any_of(c("grid_id", "crop_code", ordered_mgmt)))
-for (mc in ordered_mgmt) {
-  if (!mc %in% names(final_yields)) final_yields[[mc]] <- NA_real_
+if (nrow(final_yields_dt) == 0L) {
+  stop(sprintf("[07_load_epic] No EPIC or legacy GLOBIOM crop yields resolved for %s (%s).", curr_nuts0, curr_year))
 }
-final_yields <- final_yields %>%
-  dplyr::select(grid_id, crop_code, dplyr::all_of(ordered_mgmt)) %>%
-  dplyr::mutate(
-    F1 = M1.rf,
-    F2 = dplyr::coalesce(M2.rf, F1),
-    F3 = dplyr::coalesce(M3.rf, F2),
-    F4 = dplyr::coalesce(M4.rf, F3),
-    F5 = dplyr::coalesce(M5.rf, F4),
-    F6 = dplyr::coalesce(M5.ir, F5)
-  ) %>%
-  dplyr::mutate(
-    M5.ir = F6,
-    M5.rf = dplyr::coalesce(F5, M5.ir),
-    M4.rf = dplyr::coalesce(F4, M5.rf),
-    M3.rf = dplyr::coalesce(F3, M4.rf),
-    M2.rf = dplyr::coalesce(F2, M3.rf),
-    M1.rf = dplyr::coalesce(F1, M2.rf)
-  ) %>%
-  dplyr::select(-F1, -F2, -F3, -F4, -F5, -F6) %>%
-  tidyr::pivot_longer(
-    cols = dplyr::all_of(ordered_mgmt),
-    names_to = "mgmt_class",
-    values_to = "yield_t_ha"
+
+## Vectorized forward-fill (M1.rf -> M5.ir), backward-fill (M5.ir -> M1.rf) & monotonicity guard
+ordered_mgmt <- c("M1.rf", "M2.rf", "M3.rf", "M4.rf", "M5.rf", "M5.ir")
+fy_wide <- data.table::dcast(final_yields_dt, grid_id + crop_code ~ mgmt_class, value.var = "yield_t_ha")
+rm(final_yields_dt)
+for (mc in ordered_mgmt) {
+  if (!mc %in% names(fy_wide)) fy_wide[, (mc) := NA_real_]
+}
+fy_wide <- fy_wide[, c("grid_id", "crop_code", ordered_mgmt), with = FALSE]
+na_mgmt_before <- sum(is.na(as.matrix(fy_wide[, ..ordered_mgmt])))
+for (i in 2:length(ordered_mgmt)) {
+  fy_wide[, (ordered_mgmt[i]) := data.table::fcoalesce(get(ordered_mgmt[i]), get(ordered_mgmt[i - 1L]))]
+}
+for (i in (length(ordered_mgmt) - 1L):1L) {
+  fy_wide[, (ordered_mgmt[i]) := data.table::fcoalesce(get(ordered_mgmt[i]), get(ordered_mgmt[i + 1L]))]
+}
+na_mgmt_after <- sum(is.na(as.matrix(fy_wide[, ..ordered_mgmt])))
+n_mgmt_interp <- na_mgmt_before - na_mgmt_after
+if (n_mgmt_interp > 0L && exists("curr_fallbacks", inherits = TRUE)) {
+  curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
+    stage = "07_load_epic", nuts0_id = curr_nuts0, year = curr_year,
+    kind = "epic_mgmt_yield_interpolated",
+    requested = "complete M1.rf..M5.ir yields",
+    used = sprintf("%d management entries forward/backward filled", n_mgmt_interp),
+    affected_share = n_mgmt_interp / max(1L, nrow(fy_wide) * length(ordered_mgmt)),
+    reason = "Sparse M1.rf..M5.ir combinations filled across adjacent intensity classes"
   )
+}
+n_mono_clamped <- 0L
+for (i in 2:length(ordered_mgmt)) {
+  prev_v <- fy_wide[[ordered_mgmt[i - 1L]]]
+  cur_v  <- fy_wide[[ordered_mgmt[i]]]
+  fix_i  <- which(is.finite(prev_v) & is.finite(cur_v) & cur_v < prev_v)
+  if (length(fix_i) > 0L) {
+    n_mono_clamped <- n_mono_clamped + length(fix_i)
+    data.table::set(fy_wide, i = fix_i, j = ordered_mgmt[i], value = prev_v[fix_i])
+  }
+}
+if (n_mono_clamped > 0L) {
+  if (exists("curr_fallbacks", inherits = TRUE)) {
+    curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
+      stage = "07_load_epic", nuts0_id = curr_nuts0, year = curr_year,
+      kind = "epic_yield_monotonicity_clamp",
+      requested = "non-decreasing M1.rf..M5.ir",
+      used = sprintf("%d clamped entries", n_mono_clamped),
+      affected_share = n_mono_clamped / max(1, nrow(fy_wide) * length(ordered_mgmt)),
+      reason = "Clamped non-monotonic management yields prior to scaling"
+    )
+  }
+  message(sprintf("  [07_load_epic] Enforced non-decreasing yield ordering across %d (grid_id x crop_code x mgmt) entries.", n_mono_clamped))
+}
+final_yields <- data.table::melt(
+  fy_wide,
+  id.vars = c("grid_id", "crop_code"),
+  measure.vars = ordered_mgmt,
+  variable.name = "mgmt_class",
+  value.name = "yield_t_ha",
+  variable.factor = FALSE
+)
+rm(fy_wide)
 
 ## Additional management-dependent variables (n_fert_kg_ha, irri_water_mm, soc_t_c_ha, soc_flux_t_c_ha_yr)
 vars_long <- data.table::data.table(grid_id = character(), mgmt_class = character(), crop_code = character())
 epic_cell <- NULL
 
-if (file.exists(epic_vars_path)) {
-  ev_raw <- normalize_epic_tbl(epic_vars_path)[simu_id %in% unique(epic_mapping$simu_id)]
+ev_raw <- if (exists("shared_epic_vars", inherits = TRUE) && !is.null(shared_epic_vars)) {
+  data.table::copy(shared_epic_vars[simu_id %in% req_epic_simus])
+} else if (file.exists(epic_vars_path)) {
+  normalize_epic_tbl(epic_vars_path)[simu_id %in% req_epic_simus]
+} else {
+  NULL
+}
+if (!is.null(ev_raw) && nrow(ev_raw) > 0L) {
   epic_cell <- merge(epic_mapping, ev_raw, by = "simu_id", all = FALSE, allow.cartesian = TRUE)
   epic_cell <- merge(epic_cell, ep_tbl, by = "epic_crop_code", all.x = TRUE, allow.cartesian = TRUE)
   keep_ev <- intersect(c("grid_id", "mgmt_class", "crop_code", extra_vars), names(epic_cell))
   epic_cell <- epic_cell[crop_code %in% new_yield_avail, ..keep_ev]
   vars_long <- data.table::rbindlist(list(vars_long, epic_cell), fill = TRUE)
 }
+rm(ev_raw)
 
-if (file.exists(globiom_vars_path)) {
-  gv_raw <- normalize_epic_tbl(globiom_vars_path)[!crop_code %in% new_yield_avail]
-  if (nrow(gv_raw) > 0L && nrow(simu_mapping) > 0L) {
-    glob_vars <- merge(simu_mapping, gv_raw, by = "simu_id", all = FALSE, allow.cartesian = TRUE)
-    keep_gv <- intersect(c("grid_id", "mgmt_class", "crop_code", extra_vars), names(glob_vars))
-    glob_vars <- glob_vars[, ..keep_gv]
-    vars_long <- data.table::rbindlist(list(vars_long, glob_vars), fill = TRUE)
-  }
+gv_raw <- if (exists("shared_globiom_vars", inherits = TRUE) && !is.null(shared_globiom_vars)) {
+  data.table::copy(shared_globiom_vars[!crop_code %in% new_yield_avail])
+} else if (file.exists(globiom_vars_path)) {
+  normalize_epic_tbl(globiom_vars_path)[!crop_code %in% new_yield_avail]
+} else {
+  NULL
 }
+if (!is.null(gv_raw) && nrow(gv_raw) > 0L && nrow(simu_mapping) > 0L) {
+  glob_vars <- merge(simu_mapping, gv_raw, by = "simu_id", all = FALSE, allow.cartesian = TRUE)
+  keep_gv <- intersect(c("grid_id", "mgmt_class", "crop_code", extra_vars), names(glob_vars))
+  glob_vars <- glob_vars[, ..keep_gv]
+  vars_long <- data.table::rbindlist(list(vars_long, glob_vars), fill = TRUE)
+}
+rm(gv_raw)
 
 for (v in setdiff(extra_vars, names(vars_long))) vars_long[, (v) := NA_real_]
 vars_long <- vars_long[, lapply(.SD, mean, na.rm = TRUE), by = .(grid_id, mgmt_class, crop_code), .SDcols = extra_vars]
 for (v in extra_vars) data.table::set(vars_long, which(is.nan(vars_long[[v]])), v, NA_real_)
 
 ## Crosswalk proxy variables (SOC stock & flux) from closest EPIC crop
-crosswalk <- load_lookup_csv(crop_crosswalk_epic_csv, req_cols = c("crop_code", "epic_proxy_code", "rationale"))
+crosswalk <- if (exists("crop_crosswalk_epic", inherits = TRUE) && !is.null(crop_crosswalk_epic)) {
+  crop_crosswalk_epic
+} else {
+  load_lookup_csv(crop_crosswalk_epic_csv, req_cols = c("crop_code", "epic_proxy_code", "rationale"))
+}
 crosswalk <- crosswalk[!crop_code %in% new_yield_avail & epic_proxy_code %in% new_yield_avail]
 xw_vars <- intersect(crosswalk_vars, extra_vars)
 
@@ -220,28 +304,52 @@ if (!is.null(epic_cell) && nrow(crosswalk) > 0L && length(xw_vars) > 0L) {
   message("  Crosswalk (", paste(xw_vars, collapse = ", "), "): ",
           paste(crosswalk$crop_code, crosswalk$epic_proxy_code, sep = "<-", collapse = ", "))
 }
+rm(epic_cell)
 
-final_yields <- final_yields %>%
-  dplyr::left_join(dplyr::as_tibble(vars_long), by = c("grid_id", "mgmt_class", "crop_code")) %>%
-  dplyr::group_by(crop_code, mgmt_class) %>%
-  dplyr::mutate(dplyr::across(dplyr::all_of(extra_vars), ~ dplyr::coalesce(.x, mean(.x, na.rm = TRUE)))) %>%
-  dplyr::ungroup() %>%
-  dplyr::mutate(dplyr::across(dplyr::all_of(extra_vars), ~ ifelse(is.nan(.x), NA_real_, .x)))
-
-missing_vars <- final_yields %>%
-  dplyr::group_by(crop_code) %>%
-  dplyr::summarise(dplyr::across(dplyr::all_of(extra_vars), ~ all(is.na(.x))), .groups = "drop") %>%
-  tidyr::pivot_longer(-crop_code) %>%
-  dplyr::filter(value)
-if (nrow(missing_vars) > 0L) {
-  message("  No data for: ", paste(missing_vars$crop_code, missing_vars$name, sep = ":", collapse = ", "))
+final_yields <- merge(final_yields, vars_long, by = c("grid_id", "mgmt_class", "crop_code"), all.x = TRUE)
+rm(vars_long)
+ev_imp_counts <- integer(length(extra_vars))
+names(ev_imp_counts) <- extra_vars
+for (v in extra_vars) {
+  na_before_v <- sum(is.na(final_yields[[v]]))
+  final_yields[, (v) := {
+    vv <- as.numeric(get(v))
+    if (anyNA(vv) && any(!is.na(vv))) {
+      m <- mean(vv, na.rm = TRUE)
+      data.table::fifelse(is.na(vv), m, vv)
+    } else {
+      vv
+    }
+  }, by = .(crop_code, mgmt_class)]
+  data.table::set(final_yields, which(is.nan(final_yields[[v]])), v, NA_real_)
+  na_after_v <- sum(is.na(final_yields[[v]]))
+  ev_imp_counts[[v]] <- max(0L, na_before_v - na_after_v)
+}
+ev_imp_pos <- ev_imp_counts[ev_imp_counts > 0L]
+if (length(ev_imp_pos) > 0L && exists("curr_fallbacks", inherits = TRUE)) {
+  curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
+    stage = "07_load_epic", nuts0_id = curr_nuts0, year = curr_year,
+    kind = "epic_extra_vars_mean_imputed",
+    requested = "exact cell extra_vars (FTN, IRGA, OCPD, dOCPD)",
+    used = paste(sprintf("%s=%d", names(ev_imp_pos), ev_imp_pos), collapse = ", "),
+    affected_share = mean(ev_imp_pos) / max(1L, nrow(final_yields)),
+    reason = "Missing cell extra_vars imputed from country x crop_code x mgmt_class mean"
+  )
 }
 
-## Bugfix: zero out prior where max achievable crop yield across management classes is 0 or missing
-max_yld_per_cell <- final_yields %>%
-  dplyr::group_by(grid_id, crop_code) %>%
-  dplyr::summarise(max_yld = max(yield_t_ha, na.rm = TRUE), .groups = "drop") %>%
-  data.table::as.data.table()
+missing_vars <- final_yields[
+  , lapply(.SD, function(x) all(is.na(x))),
+  by = crop_code,
+  .SDcols = extra_vars
+]
+missing_long <- data.table::melt(missing_vars, id.vars = "crop_code", variable.name = "name", value.name = "val")[val == TRUE]
+if (nrow(missing_long) > 0L) {
+  message("  No data for: ", paste(missing_long$crop_code, missing_long$name, sep = ":", collapse = ", "))
+}
+
+## Zero out prior where max achievable crop yield across management classes is 0 or missing
+max_yld_per_cell <- final_yields[, .(max_yld = max(yield_t_ha, na.rm = TRUE)), by = .(grid_id, crop_code)]
+max_yld_per_cell[!is.finite(max_yld), max_yld := NA_real_]
 
 priors_long <- data.table::melt(save_priors, id.vars = "grid_id", variable.name = "crop_code", value.name = "prior")
 priors_long[, crop_code := as.character(crop_code)]

@@ -1,10 +1,9 @@
 ##### SUPPORT: Unified Master Spatial Mapping & Crosswalk Builder (100 m <-> 1 km <-> Multi-Res <-> NUTS/EPIC/GLOBIOM)
 ##### Adapted from cascadinggamble-core/scripts/core/aux_codes/create_1km_to_lower_resolution_mappings.R
 ##### Produces:
-#####   1. input/mappings/ibiom_master_spatial_mapping_1km.{parquet,rds} (+ .parquet.json) — 1:1 unique per 1 km grid_id
-#####   2. input/mappings/ibiom_master_xwalk_1km_globiom.{parquet,rds}   (+ .parquet.json) — full 1 km x GLOBIOM 5-arcmin/SimU fractional crosswalk
-##### Supports Mode A (fast fusion from cascadinggamble-core one_kmID_master_mapping_*.parquet + EPIC/pasture 2016 mapping)
-##### and Mode B (full rebuild_master_mapping_from_raw_geodata() from raw INSPIRE/NUTS/GLOBIOM/EPIC rasters & shapefiles).
+#####   1. input/mappings/ibiom_master_spatial_mapping_1km.parquet (+ .parquet.json) — 1:1 unique per 1 km grid_id
+#####   2. input/mappings/ibiom_master_xwalk_1km_globiom.parquet   (+ .parquet.json) — full 1 km x GLOBIOM 5-arcmin/SimU fractional crosswalk
+##### Builds from upstream cascadinggamble-core one_kmID_master_mapping_*.parquet + EPIC/pasture 2016 mapping.
 
 suppressPackageStartupMessages({
   library(data.table)
@@ -14,6 +13,7 @@ suppressPackageStartupMessages({
 
 if (!exists("INPUT_DIR") && file.exists("user_config.R")) source("user_config.R")
 if (!exists("ensure_cascade_engine", mode = "function")) source("codes/support/fun_contracts.R")
+if (!exists("harmonize_nuts2_2021_to_2016", mode = "function")) source("codes/support/fun_pasture_contracts.R")
 if (!exists("nuts2_crosswalk_csv") && file.exists("codes/01_settings.R")) source("codes/01_settings.R")
 
 #' Resolve the latest dated one_kmID_master_mapping parquet/rds across local, shared, and sibling cascadinggamble-core roots
@@ -36,113 +36,10 @@ resolve_upstream_master_mapping <- function() {
   cands[order(basename(cands), decreasing = TRUE)][1L]
 }
 
-#' Mode B: Full rebuild from raw INSPIRE/NUTS/CAPRI/Biogeo/GLOBIOM/EPIC rasters & shapefiles
-#' Directly mirrors cascadinggamble-core/scripts/core/aux_codes/create_1km_to_lower_resolution_mappings.R
-rebuild_master_mapping_from_raw_geodata <- function(raw_dir = "../cascadinggamble-core/data/aux_files",
-                                                    epic_shp_path = NULL,
-                                                    out_parquet = NULL) {
-  require(terra)
-  require(sf)
-  require(exactextractr)
-  require(giscoR)
-
-  buf_tif <- file.path(raw_dir, "INSPIRE_Europe_buffer_1km.tif")
-  check_file_hydrated(buf_tif, check_magic = TRUE)
-  lum_r <- terra::rast(buf_tif)
-  names(lum_r) <- "inspire_1km_id"
-  mapping_dt <- data.table::as.data.table(as.data.frame(lum_r, xy = TRUE, na.rm = TRUE))
-
-  r_cell <- lum_r
-  terra::values(r_cell) <- seq_len(terra::ncell(r_cell))
-
-  lower_resolutions <- c(1L, 2L, 3L, 4L, 5L, 10L, 20L, 30L, 40L, 50L, 100L, 200L)
-  for (reso in lower_resolutions) {
-    coarse_r <- terra::aggregate(r_cell, fact = reso, fun = "mean", na.rm = TRUE)
-    terra::values(coarse_r) <- seq_len(terra::ncell(coarse_r))
-    res_col <- sprintf("EEA_%dkmID", reso)
-    ext_ids <- terra::extract(coarse_r, mapping_dt[, .(x, y)])
-    mapping_dt[, (res_col) := as.integer(ext_ids[, 2L])]
-  }
-
-  map_and_fill_poly <- function(shp_input, target_name, shp_id_col, fill_gaps = TRUE) {
-    vec <- if (inherits(shp_input, c("sf", "SpatVector"))) terra::vect(shp_input) else terra::vect(shp_input)
-    if (terra::crs(vec) != terra::crs(lum_r)) vec <- terra::project(vec, lum_r)
-    poly_r <- terra::rasterize(vec, lum_r, field = shp_id_col)
-    vals <- terra::extract(poly_r, mapping_dt[, .(x, y)])[[shp_id_col]]
-    vals <- as.character(vals)
-    if (isTRUE(fill_gaps) && anyNA(vals)) {
-      has_i <- which(!is.na(vals))
-      mis_i <- which(is.na(vals))
-      nn <- FNN::get.knnx(
-        data  = as.matrix(mapping_dt[has_i, .(x, y)]),
-        query = as.matrix(mapping_dt[mis_i, .(x, y)]),
-        k = 1L
-      )
-      vals[mis_i] <- vals[has_i][nn$nn.index]
-    }
-    mapping_dt[, (target_name) := vals]
-  }
-
-  map_and_fill_poly(file.path(raw_dir, "NUTS_LAMASUS/shp_nuts.shp"), "NUTS3", "NUTS_ID", fill_gaps = TRUE)
-  map_and_fill_poly(file.path(raw_dir, "CAPRI_NUTS/NUTS2SUP_NONuts2_TRNuts1_V5_2023.shp"), "CAPRI_NUTS", "NUTS2SUP", fill_gaps = TRUE)
-  map_and_fill_poly(file.path(raw_dir, "EEA_biogeo/BiogeoRegions2016.shp"), "EEA_biogeo", "short_name", fill_gaps = TRUE)
-  map_and_fill_poly(file.path(raw_dir, "GLOBIOM_shp_files/LUID_CTY.shp"), "GLOB_country", "Field2", fill_gaps = TRUE)
-  map_and_fill_poly(file.path(raw_dir, "GLOBIOM_shp_files/LUID_CTY.shp"), "GLOB_LUID", "Field1_1", fill_gaps = TRUE)
-  map_and_fill_poly(giscoR::gisco_get_countries(resolution = "01"), "ISO3C", "ISO3_CODE", fill_gaps = TRUE)
-
-  mapping_dt[, `:=`(
-    NUTS0 = substr(NUTS3, 1L, 2L),
-    NUTS1 = substr(NUTS3, 1L, 3L),
-    NUTS2 = substr(NUTS3, 1L, 4L)
-  )]
-
-  ## 5-arcmin GLOBIOM fractional intersection & attribute join
-  g5_sf <- sf::st_as_sf(sf::read_sf(file.path(raw_dir, "GLOBIOM_shp_files/5arcmin_simu_raster_shp.shp")))
-  g5_sf <- sf::st_transform(g5_sf, terra::crs(lum_r, proj = TRUE))
-  ex_list <- exactextractr::exact_extract(lum_r, g5_sf, weights = "area", coverage_area = TRUE, progress = FALSE, max_cells_in_memory = 2e8)
-  names(ex_list) <- g5_sf$DN
-  res <- data.table::rbindlist(ex_list, idcol = "GLOB_5arcminID")
-  res <- res[is.finite(value), .(
-    GLOB_5arcminID_area_km2 = sum(coverage_area / weight, na.rm = TRUE)
-  ), by = .(inspire_1km_id = as.numeric(value), GLOB_5arcminID = as.character(GLOB_5arcminID))]
-  mapping_dt <- res[mapping_dt, on = "inspire_1km_id"]
-
-  glob_simu_r <- terra::rast(file.path(raw_dir, "GLOBIOM_SimUID_raster/w001001.adf"))
-  sub_g5 <- g5_sf[g5_sf$DN %in% unique(mapping_dt$GLOB_5arcminID), ]
-  ex_sim <- exactextractr::exact_extract(glob_simu_r, sub_g5, weights = "area", progress = FALSE, max_cells_in_memory = 2e8)
-  names(ex_sim) <- sub_g5$DN
-  sim_dt <- data.table::rbindlist(ex_sim, idcol = "GLOB_5arcminID")
-  idx_max <- sim_dt[, .I[which.max(coverage_fraction)], by = GLOB_5arcminID]$V1
-  sim_dt <- sim_dt[idx_max, .(GLOB_5arcminID = as.character(GLOB_5arcminID), GLOB_SimUID = as.character(as.integer(value)))]
-  mapping_dt <- sim_dt[mapping_dt, on = "GLOB_5arcminID"]
-
-  glob_tab <- data.table::as.data.table(readRDS(file.path(raw_dir, "GLOBIOM_full_mapping.rds")))
-  data.table::setnames(glob_tab,
-    old = c("SimUID", "ColRow30", "AltiClass", "SlpClass", "SoilClass", "AezClass"),
-    new = c("GLOB_SimUID", "GLOB_ColRow30", "GLOB_altitude", "GLOB_slope", "GLOB_soil", "GLOB_AEZ"),
-    skip_absent = TRUE
-  )
-  glob_tab[, GLOB_SimUID := as.character(GLOB_SimUID)]
-  for (drop_c in intersect(c("ALLCOUNTRY", "COUNTRY", "ALLCOLROW"), names(glob_tab))) glob_tab[, (drop_c) := NULL]
-  mapping_dt <- merge(mapping_dt, glob_tab, by = "GLOB_SimUID", all.x = TRUE)
-
-  reg_map <- data.table::as.data.table(readRDS(file.path(raw_dir, "GLOB_country_REGION59_REGION37_mapping.rds")))
-  mapping_dt <- merge(mapping_dt, reg_map, by = "GLOB_country", all.x = TRUE)
-  mapping_dt[, TERRA_GLOBIOM := (!is.na(GLOB_5arcminID) & !is.na(GLOB_SimUID) & suppressWarnings(as.integer(GLOB_SimUID)) > 0L)]
-  mapping_dt[, INSPIRE_Europe_buffer_1kmID := inspire_1km_id]
-
-  if (!is.null(out_parquet) && nzchar(out_parquet)) {
-    save_parquet_atomic(mapping_dt, out_parquet)
-  }
-  mapping_dt
-}
-
-#' Build canonical 1:1 1 km master mapping + fractional 1 km x GLOBIOM crosswalk (Mode A)
+#' Build canonical 1:1 1 km master mapping + fractional 1 km x GLOBIOM crosswalk
 build_unified_master_spatial_mapping <- function(
     master_out_pq  = file.path(if (exists("INPUT_DIR")) INPUT_DIR else "input", "mappings", "ibiom_master_spatial_mapping_1km.parquet"),
-    master_out_rds = file.path(if (exists("INPUT_DIR")) INPUT_DIR else "input", "mappings", "ibiom_master_spatial_mapping_1km.rds"),
-    xwalk_out_pq   = file.path(if (exists("INPUT_DIR")) INPUT_DIR else "input", "mappings", "ibiom_master_xwalk_1km_globiom.parquet"),
-    xwalk_out_rds  = file.path(if (exists("INPUT_DIR")) INPUT_DIR else "input", "mappings", "ibiom_master_xwalk_1km_globiom.rds")
+    xwalk_out_pq   = file.path(if (exists("INPUT_DIR")) INPUT_DIR else "input", "mappings", "ibiom_master_xwalk_1km_globiom.parquet")
 ) {
   message("▶ Building unified 1 km master spatial mapping & GLOBIOM crosswalk...")
 
@@ -229,6 +126,10 @@ build_unified_master_spatial_mapping <- function(
   ), by = .(grid_id, globiom_5arcmin_id, globiom_simu_id)]
   xwalk[, tot_cell_area__ := sum(globiom_5arcmin_area_km2, na.rm = TRUE), by = grid_id]
   xwalk[, n_cell__ := .N, by = grid_id]
+  n_zero_area_cells <- uniqueN(xwalk[tot_cell_area__ <= 0]$grid_id)
+  if (n_zero_area_cells > 0L) {
+    message(sprintf("  [prep_master_spatial_mapping] %d 1 km cells have tot_cell_area <= 0 in GLOBIOM crosswalk; using uniform 1/n share.", n_zero_area_cells))
+  }
   xwalk[, area_share_of_1km_cell := data.table::fifelse(
     tot_cell_area__ > 0,
     globiom_5arcmin_area_km2 / tot_cell_area__,
@@ -297,10 +198,7 @@ build_unified_master_spatial_mapping <- function(
   } else {
     "codes/support/dictionaries/nuts2_2021_to_2016_crosswalk.csv"
   }
-  n2_cw <- load_lookup_csv(cw_path, req_cols = c("nuts2_2021", "nuts2_2016"), key_cols = "nuts2_2021")
-  n2_map <- stats::setNames(as.character(n2_cw$nuts2_2016), as.character(n2_cw$nuts2_2021))
-  n2_raw <- as.character(master$nuts2_2021_id)
-  master[, nuts2_id := ifelse(n2_raw %in% names(n2_map), unname(n2_map[n2_raw]), n2_raw)]
+  master[, nuts2_id := harmonize_nuts2_2021_to_2016(master$nuts2_2021_id, cw_path)]
   master[, nuts3_id := as.character(nuts3_2021_id)]
 
   ## 3. Attach EPIC 1 km SimUID + PNTIDupdt + union any coastal cells from legacy 2016 mapping
@@ -344,14 +242,26 @@ build_unified_master_spatial_mapping <- function(
     extra_p <- dt_p[!master[, .(grid_id)], on = "grid_id"]
     if (nrow(extra_p) > 0L) {
       message(sprintf("  Adding %d coastal cell(s) from NUTS_2016 mapping outside upstream INSPIRE mask...", nrow(extra_p)))
-      ## Borrow static regional attributes from nearest neighbor within same nuts0_id
+      ## Borrow static regional attributes from nearest neighbor within same nuts0_id (global NN fallback only if country missing)
       has_m <- master[!is.na(nuts0_id) & !is.na(capri_nuts_id)]
-      nn_e <- FNN::get.knnx(
-        data  = as.matrix(has_m[, .(x, y)]),
-        query = as.matrix(extra_p[, .(x, y)]),
-        k = 1L
-      )
-      ref_rows <- has_m[nn_e$nn.index]
+      ref_list <- vector("list", nrow(extra_p))
+      for (cc in unique(extra_p$nuts0_2016_legacy)) {
+        idx_cc <- which(extra_p$nuts0_2016_legacy == cc)
+        has_cc <- has_m[nuts0_id == cc]
+        if (nrow(has_cc) == 0L) {
+          warning(sprintf("[prep_master_spatial_mapping] No same-country donor cells for %s; falling back to global NN for %d coastal cell(s).",
+                          as.character(cc), length(idx_cc)), call. = FALSE)
+          has_cc <- has_m
+        }
+        nn_e <- FNN::get.knnx(
+          data  = as.matrix(has_cc[, .(x, y)]),
+          query = as.matrix(extra_p[idx_cc, .(x, y)]),
+          k = 1L
+        )
+        ref_cc <- has_cc[nn_e$nn.index]
+        for (j in seq_along(idx_cc)) ref_list[[idx_cc[[j]]]] <- ref_cc[j]
+      }
+      ref_rows <- data.table::rbindlist(ref_list, use.names = TRUE, fill = TRUE)
       extra_rows <- data.table::data.table(
         grid_id                 = extra_p$grid_id,
         cell_1km_id             = extra_p$cell_1km_id,
@@ -415,6 +325,9 @@ build_unified_master_spatial_mapping <- function(
   }
 
   ## 4. Provide explicit nearest-neighbor imputed epic_simu_id_imputed + flag while preserving raw NA semantics on epic_simu_id
+  if (!any(!is.na(master$epic_simu_id))) {
+    stop("[prep_master_spatial_mapping] Neither NUTS_2016_imputed.rds nor EUEPIC_SimUID_1k_updt.rds provided any epic_simu_id.")
+  }
   master[, epic_simu_imputed := is.na(epic_simu_id)]
   master[, epic_simu_id_imputed := epic_simu_id]
   if (anyNA(master$epic_simu_id)) {
@@ -496,9 +409,8 @@ build_unified_master_spatial_mapping <- function(
     non_neg_cols = c("globiom_5arcmin_area_km2", "area_share_of_1km_cell")
   )
 
-  ## Atomic writes (.parquet + .rds + 9-group JSON sidecar)
+  ## Atomic writes (.parquet + 9-group JSON sidecar)
   save_parquet_atomic(master, master_out_pq)
-  save_rds_atomic(master, master_out_rds)
   write_output_sidecar(
     data_path    = master_out_pq,
     product_name = "ibiom_master_spatial_mapping_1km",
@@ -516,7 +428,6 @@ build_unified_master_spatial_mapping <- function(
   )
 
   save_parquet_atomic(xwalk, xwalk_out_pq)
-  save_rds_atomic(xwalk, xwalk_out_rds)
   write_output_sidecar(
     data_path    = xwalk_out_pq,
     product_name = "ibiom_master_xwalk_1km_globiom",
@@ -541,6 +452,6 @@ build_unified_master_spatial_mapping <- function(
   invisible(list(master = master, xwalk = xwalk))
 }
 
-if (sys.nframe() == 0L) {
+if (!isTRUE(getOption("ibiom.skip_master_build"))) {
   build_unified_master_spatial_mapping()
 }

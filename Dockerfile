@@ -13,15 +13,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY init.R /app/init.R
-RUN Rscript /app/init.R
+RUN INIT_SKIP_CASCADECORE=1 Rscript /app/init.R
+
+# Install vendored external/cascade-core before copying the full tree so R edits keep the compiled C++ layer cached
+COPY external/cascade-core /app/external/cascade-core
+RUN rm -f /app/external/cascade-core/src/*.so /app/external/cascade-core/src/*.o /app/external/cascade-core/src/*.dll \
+ && R CMD INSTALL /app/external/cascade-core
 
 COPY . /app
-
-# Clean any host-compiled shared libraries and install vendored external/cascade-core natively
-RUN if [ -d /app/external/cascade-core ]; then \
-      rm -f /app/external/cascade-core/src/*.so /app/external/cascade-core/src/*.o /app/external/cascade-core/src/*.dll \
-      && R CMD INSTALL /app/external/cascade-core; \
-    fi
 
 # Ensure unprivileged cluster runtime uid can create output/ symlinks and user_config.R under /app
 RUN chmod +x /app/entrypoint.sh /app/tools/build_id.sh /app/tools/gen_config.R /app/tools/stage_wkube_inputs.sh \

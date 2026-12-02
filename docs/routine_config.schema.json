@@ -29,7 +29,7 @@
     "COUNTRIES": {
       "type": "string",
       "title": "Country Subset (NUTS0)",
-      "description": "Country Subset (NUTS0) -- Comma-separated NUTS0 country codes (e.g. 'AT,NL,ES'), or 'all' for all mapped EU countries (excluding CY which has 0 pasture pixels). Trial mode (TASK='trial' or TRIAL='1') defaults 'all' to 'AT,NL,ES'.",
+      "description": "Country Subset (NUTS0) -- Comma-separated NUTS0 country codes (e.g. 'AT,NL,ES'), or 'all' for all mapped EU countries (countries with 0 managed pixels in LUM, such as MT/CY, are automatically skipped and recorded in manifest fallbacks). Trial mode (TASK='trial' or TRIAL='1') defaults 'all' to 'AT,NL,ES'.",
       "default": "all"
     },
     "RESULT_TAG": {
@@ -97,6 +97,16 @@
         "0"
       ]
     },
+    "GAMMA_LEVEL": {
+      "type": "string",
+      "title": "Grazing Coefficient Spatial Level",
+      "description": "Grazing Coefficient Spatial Level -- Spatial level for the endogenous pasture carrying-capacity proxy: 'nuts0' = single national gamma_c (default baseline); 'nuts2' = optional Part A sub-national NUTS2 gamma_r from Eurostat FSS harmonized to FAOSTAT EK with clamping [0.25, 4.0] x gamma_c and unmatched-region fallback to gamma_c.",
+      "default": "nuts0",
+      "enum": [
+        "nuts0",
+        "nuts2"
+      ]
+    },
     "GWP_VERSION": {
       "type": "string",
       "title": "IPCC GWP100 Metric Version",
@@ -111,22 +121,82 @@
     "EXPORT_SPATIAL": {
       "type": "string",
       "title": "Export Spatial Country Outputs",
-      "description": "Export Spatial Country Outputs -- Export stacked FLT4S COG GeoTIFFs, EPSG:3035 GeoPackages, and Apache Arrow Parquets per country for cropland and pasture ('1' = enabled, '0' = RDS/CSV only).",
+      "description": "Export Spatial Country Outputs -- Export unified EU COGs (1 km and/or 100 m per OUTPUT_RESOLUTION), per-country 1 km Parquets, and per-country 100 m summary COGs ('1' = enabled, '0' = RDS/CSV/aggregated Parquets only). Per-country GPKGs, 1 km multiband COGs, and 100 m Parquets are opt-in via dedicated EXPORT_COUNTRY_* flags.",
       "default": "1",
       "enum": [
         "1",
         "0"
       ]
     },
+    "EXPORT_COUNTRY_GPKG": {
+      "type": "string",
+      "title": "Export Per-Country 1 km GeoPackages",
+      "description": "Export Per-Country 1 km GeoPackages -- Opt-in export of heavy per-country 1 km GeoPackage files alongside unified EU COGs and Parquets ('0' = disabled by default).",
+      "default": "0",
+      "enum": [
+        "0",
+        "1"
+      ]
+    },
+    "EXPORT_COUNTRY_1KM_MULTIBAND_COG": {
+      "type": "string",
+      "title": "Export Per-Country 1 km Multiband COGs",
+      "description": "Export Per-Country 1 km Multiband COGs -- Opt-in export of per-country multi-band 1 km COGs in stages 12/p12 (superseded by unified EU COGs in stages 13/p13; '0' = disabled by default).",
+      "default": "0",
+      "enum": [
+        "0",
+        "1"
+      ]
+    },
+    "EXPORT_COUNTRY_100M_PARQUET": {
+      "type": "string",
+      "title": "Export Per-Country 100 m Parquets",
+      "description": "Export Per-Country 100 m Parquets -- Opt-in export of heavy per-country 100 m pixel Parquet files in stages 12/p12 ('0' = disabled by default; EU 100 m COGs are still exported).",
+      "default": "0",
+      "enum": [
+        "0",
+        "1"
+      ]
+    },
+    "EXPORT_CROPLAND_100M_PER_CROP": {
+      "type": "string",
+      "title": "Export Cropland 100 m Per-Crop Stacks",
+      "description": "Export Cropland 100 m Per-Crop Stacks -- Opt-in export of full 100 m pixel x crop x management Parquets and per-crop COGs in stage 12 ('0' = summary 6-band 100 m COG only).",
+      "default": "0",
+      "enum": [
+        "0",
+        "1"
+      ]
+    },
+    "GLOBIOM_TARGETS": {
+      "type": "string",
+      "title": "Use Legacy GLOBIOM Targets",
+      "description": "Use Legacy GLOBIOM Targets -- Use legacy GLOBIOM crop area/production targets instead of FAOSTAT/AQUASTAT year-matched statistical targets ('0' = FAOSTAT/AQUASTAT).",
+      "default": "0",
+      "enum": [
+        "0",
+        "1"
+      ]
+    },
     "OUTPUT_RESOLUTION": {
       "type": "string",
       "title": "Spatial Output Resolution",
-      "description": "Spatial Output Resolution -- Output spatial resolution for country COGs and tabular Parquets ('1km', '100m', or 'both' = export both 1 km and 100 m).",
+      "description": "Spatial Output Resolution -- Output spatial resolution for unified Europe-wide single-band per-indicator COGs and Parquets ('1km' default, '100m', or 'both').",
       "default": "1km",
       "enum": [
         "1km",
         "100m",
         "both"
+      ]
+    },
+    "KEEP_INTERMEDIATES": {
+      "type": "string",
+      "title": "Keep Per-Country & RDS Intermediates",
+      "description": "Keep Per-Country & RDS Intermediates -- Keep per-country .rds bundles, country_res/ intermediates, and duplicate .rds copies of .parquet tables after EU aggregation & reporting finish ('0' = prune to TIFFs + Parquets + summaries only; forced kept when SKIP_EXISTING='1').",
+      "default": "0",
+      "enum": [
+        "0",
+        "1"
       ]
     },
     "SKIP_EXISTING": {

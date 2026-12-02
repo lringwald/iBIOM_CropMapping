@@ -1,8 +1,9 @@
 ##### USER CONFIGURATION — copy this file to user_config.R and edit #####
 #### Do NOT commit user_config.R to Git — it is in .gitignore
 
-## Data root directory (project-local "input", or point to a shared drive root)
+## Data & output directories (project-local "input"/"output", or point to a shared drive root)
 INPUT_DIR        <- "input"
+OUTPUT_DIR       <- "output"
 LUM_DIR          <- ""   # Optional override, else resolves /mnt/wdrv/iBIOM_Explorer/Land_use_and_management -> ~/accelerator/mnt/ibiom -> input/LUM_data
 SHARED_INPUT_DIR <- "/mnt/wdrv/Data/preprocessed_data/iBIOM_CropMapping_input"
 
@@ -19,8 +20,13 @@ GLOBIOM_targets         <- FALSE
 lum_crop_map            <- c(seq(2001, 2005, 1))
 FORCE_PREP              <- character()
 SKIP_EXISTING           <- FALSE
-OUTPUT_RESOLUTION       <- "1km"         # "1km", "100m", or c("1km", "100m")
-EXPORT_CROPLAND_SPATIAL <- TRUE
+OUTPUT_RESOLUTION              <- "1km"         # "1km" (default), "100m", or "both" / c("1km", "100m")
+KEEP_INTERMEDIATES             <- FALSE         # FALSE = keep TIFFs + Parquets + summaries/reports only
+EXPORT_CROPLAND_SPATIAL          <- TRUE
+EXPORT_COUNTRY_GPKG              <- FALSE         # Opt-in: per-country 1 km GeoPackages
+EXPORT_COUNTRY_1KM_MULTIBAND_COG <- FALSE         # Opt-in: per-country 1 km multiband COGs (EU COGs always built)
+EXPORT_COUNTRY_100M_PARQUET      <- FALSE         # Opt-in: per-country 100 m Parquets
+EXPORT_CROPLAND_100M_PER_CROP    <- FALSE         # Opt-in: per-country 100 m crop x mgmt stacks
 
 ##### PASTURE & RUMINANT LIVESTOCK CONFIGURATION #############################
 
@@ -33,5 +39,6 @@ lum_grass_map               <- 15:25
 LIVESTOCK_ACCOUNTING_SOURCE <- "faostat"    # FAOSTAT national accounts (QCL, GLE, EMN, EK)
 FAOSTAT_EMISSION_SOURCE     <- "FAO TIER 1" # "FAO TIER 1" (complete) or "UNFCCC" (where available)
 USE_EUROSTAT_PRIORS         <- TRUE         # Eurostat NUTS2 species shares (ef_lsk_*) & milk yield (agr_r_milkpr)
+GAMMA_LEVEL                 <- "nuts0"      # "nuts0" (national gamma_c, default) or "nuts2" (optional Part A NUTS2 gamma_r)
 GWP_VERSION                 <- "AR6"        # "AR6" (CH4=27, N2O=273), "AR5" (28/265), or "AR4" (25/298)
 EXPORT_PASTURE_SPATIAL      <- TRUE         # Export .gpkg, tabular .parquet (arrow), and FLT4S COG .tif

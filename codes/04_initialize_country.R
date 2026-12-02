@@ -10,7 +10,7 @@ globiom_region  <- c_row$globiom_region[1L]
 
 ## Identify current year prior raster (match strictly by year)
 prior_candidates <- sort(list.files(prior_dir, full.names = TRUE))
-prior_candidates <- prior_candidates[!grepl("\\.(ovr|qml|aux|xml|yaml|json)$", prior_candidates)]
+prior_candidates <- prior_candidates[!grepl("\\.(ovr|qml|aux|xml|yaml|json|csv|txt)$", prior_candidates, ignore.case = TRUE)]
 prior_file <- prior_candidates[grepl(curr_year, basename(prior_candidates))]
 if (length(prior_file) != 1L) {
   stop(sprintf("[04_initialize_country] Expected 1 prior raster for year %s in %s, found %d.",
@@ -24,7 +24,10 @@ if (nzchar(lum_resolved) && file.exists(lum_resolved)) {
 } else {
   lum_cands <- sort(list.files(lum_dir_resolved, full.names = TRUE))
   lum_cands <- lum_cands[grepl(curr_year, basename(lum_cands)) & !grepl("\\.(ovr|qml|aux|xml|yaml|json)$", lum_cands)]
-  if (length(lum_cands) == 0L) stop("[04_initialize_country] Missing LUM raster for year ", curr_year)
+  if (length(lum_cands) != 1L) {
+    stop(sprintf("[04_initialize_country] Expected 1 LUM raster for year %s in %s, found %d.",
+                 curr_year, lum_dir_resolved, length(lum_cands)))
+  }
   lum_file <- lum_cands[1L]
 }
 check_file_hydrated(lum_file, check_magic = TRUE)
@@ -34,7 +37,11 @@ if (grepl("^ibiom_LUM_europe_100m_", basename(lum_file))) {
 } else {
   e_cands <- sort(list.files(lum_energy_dir, full.names = TRUE))
   e_cands <- e_cands[grepl(curr_year, basename(e_cands)) & !grepl("\\.(ovr|qml|aux|xml|yaml|json)$", e_cands)]
-  lum_energy_file <- if (length(e_cands) > 0L) e_cands[1L] else ""
+  if (length(e_cands) > 1L) {
+    stop(sprintf("[04_initialize_country] Ambiguous energy-level LUM rasters (%d) for year %s in %s.",
+                 length(e_cands), curr_year, lum_energy_dir))
+  }
+  lum_energy_file <- if (length(e_cands) == 1L) e_cands[1L] else ""
 }
 
 ## Slice country 1 km grid from unified master mapping (fallback to legacy shapefile if absent)
@@ -42,7 +49,6 @@ curr_grid     <- NULL
 eea_grid_file <- NULL
 if (exists("master_grid_1km", inherits = TRUE) && !is.null(master_grid_1km)) {
   curr_grid <- master_grid_1km[nuts0_id == curr_nuts0]
-  curr_eea_nuts <- curr_grid[, .(grid_id, nuts_id = nuts3_id, nuts2_id)]
 } else {
   eea_dirs <- sort(list.files(eea_dir, full.names = TRUE))
   eea_dir_match <- eea_dirs[grepl(faostat_country, basename(eea_dirs), fixed = TRUE)]
@@ -54,28 +60,37 @@ if (exists("master_grid_1km", inherits = TRUE) && !is.null(master_grid_1km)) {
                  curr_nuts0, faostat_country, eea_dir))
   }
   eea_shps <- list.files(eea_dir_match, pattern = "[.]shp$", full.names = TRUE)
-  if (length(eea_shps) == 0L) stop("[04_initialize_country] No .shp file in ", eea_dir_match)
+  if (length(eea_shps) != 1L) {
+    stop(sprintf("[04_initialize_country] Expected 1 .shp file in %s, found %d.", eea_dir_match, length(eea_shps)))
+  }
   eea_grid_file <- eea_shps[1L]
 
   eea_nuts <- standardize_spatial_keys(data.table::fread(eea_nuts_map_path))
   curr_eea_nuts <- eea_nuts[substr(nuts_id, 1L, nchar(curr_nuts0)) == curr_nuts0]
 }
 
-## Load authoritative dictionaries
-crop_mapping <- data.table::fread(crop_mapping_csv_path)
-names(crop_mapping)[1L] <- "CAPRI"
-
-crop_lookup <- load_lookup_csv(
-  crop_lookup_csv,
-  req_cols = c("crop_code", "crop_label", "crop_group", "epic_alias", "is_residual"),
-  key_cols = "crop_code"
-)
-aquastat_crosswalk <- load_lookup_csv(
-  aquastat_crosswalk_csv,
-  req_cols = c("aquastat_item", "crop_code", "mapping_tier")
-)
-lum_crop_classes <- load_lookup_csv(
-  lum_crop_classes_csv,
-  req_cols = c("lum_class", "mgmt_class", "globiom_tech", "is_irrigated"),
-  key_cols = "mgmt_class"
-)
+## Load authoritative dictionaries once (reuse preloaded shared copies from Stage 03 if available)
+if (!exists("crop_mapping", inherits = TRUE) || is.null(crop_mapping)) {
+  crop_mapping <- data.table::fread(crop_mapping_csv_path)
+  names(crop_mapping)[1L] <- "CAPRI"
+}
+if (!exists("crop_lookup", inherits = TRUE) || is.null(crop_lookup)) {
+  crop_lookup <- load_lookup_csv(
+    crop_lookup_csv,
+    req_cols = c("crop_code", "crop_label", "crop_group", "epic_alias", "is_residual"),
+    key_cols = "crop_code"
+  )
+}
+if (!exists("aquastat_crosswalk", inherits = TRUE) || is.null(aquastat_crosswalk)) {
+  aquastat_crosswalk <- load_lookup_csv(
+    aquastat_crosswalk_csv,
+    req_cols = c("aquastat_item", "crop_code", "mapping_tier")
+  )
+}
+if (!exists("lum_crop_classes", inherits = TRUE) || is.null(lum_crop_classes)) {
+  lum_crop_classes <- load_lookup_csv(
+    lum_crop_classes_csv,
+    req_cols = c("lum_class", "mgmt_class", "globiom_tech", "is_irrigated"),
+    key_cols = "mgmt_class"
+  )
+}

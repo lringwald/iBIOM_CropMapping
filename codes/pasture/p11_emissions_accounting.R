@@ -17,15 +17,48 @@ alloc_sp <- merge(alloc_sp, curr_accounts[, ..coef_cols], by = "species", all.x 
 
 use_unfccc <- identical(toupper(FAOSTAT_EMISSION_SOURCE), "UNFCCC")
 if (use_unfccc) {
-  n_miss_u <- sum(is.na(curr_accounts$ch4_enteric_unfccc_t_head))
-  if (n_miss_u > 0L) {
+  unf_cols <- c("ch4_enteric_unfccc_t_head", "ch4_manure_mgt_unfccc_t_head", "n2o_manure_mgt_dir_unfccc_t_head")
+  active_acc <- curr_accounts[heads > 0]
+  miss_pairs <- character()
+  for (uc in unf_cols) {
+    bad_sp <- active_acc$species[is.na(active_acc[[uc]])]
+    if (length(bad_sp) > 0L) miss_pairs <- c(miss_pairs, paste0(bad_sp, ":", uc))
+  }
+  if (length(miss_pairs) > 0L) {
     curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
       stage = "p11_emissions", nuts0_id = curr_nuts0, year = curr_year,
       kind = "unfccc_missing_species", requested = "UNFCCC GLE", used = "FAO TIER 1 fallback",
-      affected_share = n_miss_u / nrow(curr_accounts),
-      reason = "Species absent in FAOSTAT GLE UNFCCC rows"
+      affected_share = min(1.0, length(miss_pairs) / max(1L, nrow(active_acc) * length(unf_cols))),
+      reason = sprintf("Missing UNFCCC columns: %s", paste(miss_pairs, collapse = ", "))
     )
   }
+}
+
+tier1_cols <- c(
+  "ch4_enteric_t_head", "ch4_manure_mgt_t_head",
+  "n2o_manure_mgt_dir_t_head", "n2o_manure_mgt_ind_t_head",
+  "n2o_pasture_prp_dir_t_head", "n2o_pasture_prp_ind_t_head",
+  "n2o_manure_apl_dir_t_head", "n2o_manure_apl_ind_t_head",
+  "n_excreted_kg_head", "n_left_on_pasture_kg_head",
+  "n_treated_mms_kg_head", "n_applied_soils_kg_head"
+)
+active_acc_t1 <- curr_accounts[heads > 0]
+t1_miss <- character()
+for (tc in tier1_cols) {
+  bad_sp <- active_acc_t1$species[is.na(active_acc_t1[[tc]])]
+  if (length(bad_sp) > 0L) t1_miss <- c(t1_miss, paste0(bad_sp, ":", tc))
+}
+if (length(t1_miss) > 0L && exists("curr_fallbacks", inherits = TRUE)) {
+  curr_fallbacks[[length(curr_fallbacks) + 1L]] <- new_fallback_entry(
+    stage = "p11_emissions", nuts0_id = curr_nuts0, year = curr_year,
+    kind = "faostat_emission_coef_missing_zeroed",
+    requested = "complete FAOSTAT GLE/EMN per-head emission & N coefficients",
+    used = sprintf("%d missing active coefficient(s) coerced to 0", length(t1_miss)),
+    affected_share = min(1.0, length(t1_miss) / max(1L, nrow(active_acc_t1) * length(tier1_cols))),
+    reason = paste(t1_miss, collapse = ", ")
+  )
+  warning(sprintf("[p11] Missing FAOSTAT emission/N coefficient(s) zeroed for %s (%s): %s",
+                  curr_nuts0, curr_year, paste(t1_miss, collapse = ", ")))
 }
 
 alloc_sp[, `:=`(
@@ -134,9 +167,17 @@ assert_contract(
   non_neg_cols = c("area_ha", "forage_dm_t", "lsu_allocated", "n2o_synth_fert_total_t", "ghg_livestock_co2e_t")
 )
 
-wm_safe <- function(x, w) if (all(is.na(x)) || sum(w[!is.na(x)]) == 0) NA_real_ else stats::weighted.mean(x, w, na.rm = TRUE)
-
 ## Cell summary band names match codes/support/dictionaries/pasture_band_catalogue.csv verbatim
+lum_summary[, `:=`(
+  n_ocpd__  = fifelse(!is.na(ocpd_t_c_ha), ocpd_t_c_ha * area_ha, 0),
+  d_ocpd__  = fifelse(!is.na(ocpd_t_c_ha), area_ha, 0),
+  n_docpd__ = fifelse(!is.na(docpd_t_c_ha_yr), docpd_t_c_ha_yr * area_ha, 0),
+  d_docpd__ = fifelse(!is.na(docpd_t_c_ha_yr), area_ha, 0),
+  n_nf__    = fifelse(!is.na(nfert_kg_ha), nfert_kg_ha * area_ha, 0),
+  d_nf__    = fifelse(!is.na(nfert_kg_ha), area_ha, 0),
+  n_nfs__   = fifelse(!is.na(nfert_synth_est_kg_ha), nfert_synth_est_kg_ha * area_ha, 0),
+  d_nfs__   = fifelse(!is.na(nfert_synth_est_kg_ha), area_ha, 0)
+)]
 cell_summary <- lum_summary[, .(
   x_laea_m                   = x_laea_m[1L],
   y_laea_m                   = y_laea_m[1L],
@@ -145,12 +186,15 @@ cell_summary <- lum_summary[, .(
   area_ha                    = sum(area_ha),
   area_km2                   = sum(area_km2),
   forage_dm_t                = sum(forage_dm_t),
-  yldf_t_dm_ha               = sum(forage_dm_t) / sum(area_ha),
-  ocpd_t_c_ha                = wm_safe(ocpd_t_c_ha, area_ha),
-  docpd_t_c_ha_yr            = wm_safe(docpd_t_c_ha_yr, area_ha),
-  nfert_kg_ha                = wm_safe(nfert_kg_ha, area_ha),
-  nfert_synth_mean           = wm_safe(nfert_synth_est_kg_ha, area_ha),
+  n_ocpd__                   = sum(n_ocpd__),  d_ocpd__  = sum(d_ocpd__),
+  n_docpd__                  = sum(n_docpd__), d_docpd__ = sum(d_docpd__),
+  n_nf__                     = sum(n_nf__),    d_nf__    = sum(d_nf__),
+  n_nfs__                    = sum(n_nfs__),   d_nfs__   = sum(d_nfs__),
   lsu_total                  = sum(lsu_allocated),
+  dairy_cattle_lsu           = sum(dairy_cattle_lsu),
+  non_dairy_cattle_lsu       = sum(non_dairy_cattle_lsu),
+  sheep_lsu                  = sum(sheep_lsu),
+  goats_lsu                  = sum(goats_lsu),
   heads_total                = sum(heads_total),
   dairy_cattle_heads         = sum(dairy_cattle_heads),
   non_dairy_cattle_heads     = sum(non_dairy_cattle_heads),
@@ -172,6 +216,15 @@ cell_summary <- lum_summary[, .(
   ghg_pasture_soil_co2e_t    = sum(ghg_pasture_soil_co2e_t),
   ghg_total_co2e_t           = sum(ghg_total_co2e_t)
 ), by = grid_id]
+lum_summary[, c("n_ocpd__", "d_ocpd__", "n_docpd__", "d_docpd__", "n_nf__", "d_nf__", "n_nfs__", "d_nfs__") := NULL]
+cell_summary[, `:=`(
+  yldf_t_dm_ha     = forage_dm_t / area_ha,
+  ocpd_t_c_ha      = fifelse(d_ocpd__ > 0, n_ocpd__ / d_ocpd__, NA_real_),
+  docpd_t_c_ha_yr  = fifelse(d_docpd__ > 0, n_docpd__ / d_docpd__, NA_real_),
+  nfert_kg_ha      = fifelse(d_nf__ > 0, n_nf__ / d_nf__, NA_real_),
+  nfert_synth_mean = fifelse(d_nfs__ > 0, n_nfs__ / d_nfs__, NA_real_)
+)]
+cell_summary[, c("n_ocpd__", "d_ocpd__", "n_docpd__", "d_docpd__", "n_nf__", "d_nf__", "n_nfs__", "d_nfs__") := NULL]
 
 assert_contract(
   cell_summary, sprintf("p11/%s_%s/cell_summary", curr_nuts0, curr_year),
@@ -196,11 +249,24 @@ chk_ghg <- merge(
   )],
   by = "species"
 )
+chk_pairs <- list(
+  c("ch4_ent", "ch4_ent_tgt", "CH4 enteric"),
+  c("ch4_mms", "ch4_mms_tgt", "CH4 manure management"),
+  c("n2o_prp", "n2o_prp_tgt", "N2O pasture PRP"),
+  c("nex_kg",  "nex_kg_tgt",  "N excreted")
+)
 for (i in seq_len(nrow(chk_ghg))) {
   r <- chk_ghg[i]
-  if (!is.na(r$ch4_ent_tgt) && r$ch4_ent_tgt > 0) {
-    rel <- abs(r$ch4_ent - r$ch4_ent_tgt) / r$ch4_ent_tgt
-    if (rel > 1e-4) stop(sprintf("[p11] CH4 enteric conservation failed for %s (%s): rel=%.3e", curr_nuts0, r$species, rel))
+  for (pr_chk in chk_pairs) {
+    v_alloc <- as.numeric(r[[pr_chk[1L]]])
+    v_tgt   <- as.numeric(r[[pr_chk[2L]]])
+    if (!is.na(v_tgt) && v_tgt > 0) {
+      rel <- abs(v_alloc - v_tgt) / v_tgt
+      if (rel > 1e-4) {
+        stop(sprintf("[p11] %s conservation failed for %s (%s): alloc=%.4f vs tgt=%.4f (rel=%.3e)",
+                     pr_chk[3L], curr_nuts0, r$species, v_alloc, v_tgt, rel))
+      }
+    }
   }
 }
 

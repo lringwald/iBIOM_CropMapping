@@ -21,7 +21,7 @@ CRAN_PKGS <- c(
   "data.table", "dplyr", "tidyr", "sf", "terra", "exactextractr",
   "arrow", "readxl", "readr", "stringr", "countrycode",
   "ggplot2", "patchwork", "scales", "knitr", "markdown",
-  "jsonlite", "yaml", "eurostat", "giscoR", "nloptr", "matrixStats", "cli",
+  "jsonlite", "eurostat", "giscoR", "nloptr", "matrixStats", "cli",
   "Rcpp", "devtools", "remotes"
 )
 
@@ -31,14 +31,16 @@ if (length(miss)) {
   install.packages(miss)
 }
 
-if (file.exists("external/cascade-core/DESCRIPTION") && !requireNamespace("cascadecore", quietly = TRUE)) {
-  message(">>> installing vendored external/cascade-core...")
-  remotes::install_local("external/cascade-core", upgrade = "never")
-}
-
+skip_cascadecore <- identical(Sys.getenv("INIT_SKIP_CASCADECORE", "0"), "1")
 ALL_PKGS <- CRAN_PKGS
-if (file.exists("external/cascade-core/DESCRIPTION") || requireNamespace("cascadecore", quietly = TRUE)) {
-  ALL_PKGS <- c(ALL_PKGS, "cascadecore")
+if (!skip_cascadecore) {
+  if (file.exists("external/cascade-core/DESCRIPTION") && !requireNamespace("cascadecore", quietly = TRUE)) {
+    message(">>> installing vendored external/cascade-core...")
+    remotes::install_local("external/cascade-core", upgrade = "never")
+  }
+  if (file.exists("external/cascade-core/DESCRIPTION") || requireNamespace("cascadecore", quietly = TRUE)) {
+    ALL_PKGS <- c(ALL_PKGS, "cascadecore")
+  }
 }
 
 ok <- vapply(ALL_PKGS, requireNamespace, logical(1), quietly = TRUE)

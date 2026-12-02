@@ -36,7 +36,8 @@ if (need_euro_sync) {
 if (file.exists(epic_grass_pq_path) && !has_cols_pq(epic_grass_pq_path, c("simu_id", "lum_class", "yldf_t_dm_ha"))) {
   FORCE_PREP <- union(FORCE_PREP, "epic_grass")
 }
-if (file.exists(faostat_accounts_pq_path) && !has_cols_pq(faostat_accounts_pq_path, c("nuts0_id", "ch4_enteric_t"))) {
+if (file.exists(faostat_accounts_pq_path) &&
+    !has_cols_pq(faostat_accounts_pq_path, c("nuts0_id", "year_window", "ch4_enteric_t"))) {
   FORCE_PREP <- union(FORCE_PREP, "faostat_accounts")
 }
 
@@ -54,23 +55,25 @@ pasture_prep_steps <- list(
   list(
     name   = "epic_grass",
     script = "prep_epic_grass.R",
-    out    = c(epic_grass_rds_path, epic_grass_pq_path, epic_grass_ref_rds_path, epic_grass_ref_pq_path)
+    out    = c(epic_grass_pq_path, epic_grass_ref_pq_path)
   ),
   list(
     name   = "faostat_accounts",
     script = "prep_faostat_accounts.R",
-    out    = c(faostat_accounts_rds_path, faostat_accounts_pq_path)
+    out    = faostat_accounts_pq_path
   ),
   list(
     name   = "eurostat_priors",
     script = "prep_eurostat_priors.R",
-    out    = c(eurostat_priors_rds_path, eurostat_priors_lsk_pq_path, eurostat_priors_milk_pq_path, eurostat_priors_mfa_pq_path)
+    out    = c(eurostat_priors_lsk_pq_path, eurostat_priors_milk_pq_path, eurostat_priors_mfa_pq_path)
   )
 )
 
+ran_any_prep <- FALSE
 for (step in pasture_prep_steps) {
   if (all(file.exists(step$out)) && !step$name %in% FORCE_PREP) next
 
+  ran_any_prep <- TRUE
   message(sprintf("▶ PREPARING %s (support/%s)...", step$name, step$script))
   source(file.path("./codes/support", step$script), local = new.env(parent = globalenv()))
   gc()
@@ -79,4 +82,7 @@ for (step in pasture_prep_steps) {
     stop("Preparation step '", step$name, "' did not create: ",
          paste(step$out[!file.exists(step$out)], collapse = ", "))
   }
+}
+if (!ran_any_prep) {
+  message("  [p02] All preprocessed auxiliary inputs found on shared/local storage — skipping auxiliary prep.")
 }

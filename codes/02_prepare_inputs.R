@@ -15,10 +15,12 @@ prep_steps <- list(
   }
 )
 
+ran_any_prep <- FALSE
 for (step in Filter(Negate(is.null), prep_steps)) {
   if (all(file.exists(step$out)) && !step$name %in% FORCE_PREP) next
   if (step$name %in% c("epic_map", "simu_cr_lu_map") && all(file.exists(c(master_spatial_map_pq_path, master_xwalk_globiom_pq_path))) && !step$name %in% FORCE_PREP) next
 
+  ran_any_prep <- TRUE
   message(sprintf("▶ PREPARING %s (support/%s)...", step$name, step$script))
   source(file.path("./codes/support", step$script), local = new.env(parent = globalenv()))
   gc()
@@ -27,4 +29,7 @@ for (step in Filter(Negate(is.null), prep_steps)) {
     stop("Preparation step '", step$name, "' did not create: ",
          paste(step$out[!file.exists(step$out)], collapse = ", "))
   }
+}
+if (!ran_any_prep) {
+  message("  [02_prepare_inputs] All preprocessed auxiliary inputs found on shared/local storage — skipping auxiliary prep.")
 }

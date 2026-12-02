@@ -11,21 +11,54 @@ if (!exists("PASTURE_RESULT_TAG")) {
   source("codes/support/fun_pasture_contracts.R")
 }
 
-rep_dir <- file.path("output", PASTURE_RESULT_TAG, "report")
+out_base_p13b <- file.path(get_output_dir(), PASTURE_RESULT_TAG)
+rep_dir <- file.path(out_base_p13b, "report")
 dir.create(rep_dir, recursive = TRUE, showWarnings = FALSE)
-manifest_rel <- file.path("output", PASTURE_RESULT_TAG, "pasture_run_manifest.json")
+manifest_rel <- file.path(out_base_p13b, "pasture_run_manifest.json")
 
-agg_path  <- file.path("output", PASTURE_RESULT_TAG, "aggregated", sprintf("%s_pasture_aggregated.rds", PASTURE_RESULT_TAG))
-simu_path <- file.path("output", PASTURE_RESULT_TAG, "simu_res", sprintf("%s_pasture_simu_res.rds", PASTURE_RESULT_TAG))
-agg  <- readRDS(agg_path)
-simu <- readRDS(simu_path)
+agg <- if (exists("agg_bundle", inherits = TRUE) && identical(agg_bundle$run_id, PASTURE_RESULT_TAG)) {
+  agg_bundle
+} else {
+  agg_path <- file.path(out_base_p13b, "aggregated", sprintf("%s_pasture_aggregated.rds", PASTURE_RESULT_TAG))
+  if (file.exists(agg_path)) {
+    readRDS(agg_path)
+  } else {
+    agg_dir_p <- file.path(out_base_p13b, "aggregated")
+    list(
+      run_id      = PASTURE_RESULT_TAG,
+      cell_all    = data.table::as.data.table(arrow::read_parquet(file.path(agg_dir_p, sprintf("%s_pasture_cell_all.parquet", PASTURE_RESULT_TAG)))),
+      nuts2_all   = data.table::as.data.table(arrow::read_parquet(file.path(agg_dir_p, sprintf("%s_pasture_nuts2_summary.parquet", PASTURE_RESULT_TAG)))),
+      species_all = data.table::as.data.table(arrow::read_parquet(file.path(agg_dir_p, sprintf("%s_pasture_species_summary.parquet", PASTURE_RESULT_TAG)))),
+      country_all = data.table::as.data.table(arrow::read_parquet(file.path(agg_dir_p, sprintf("%s_pasture_country_summary.parquet", PASTURE_RESULT_TAG))))
+    )
+  }
+}
+simu <- if (exists("simu_bundle", inherits = TRUE) && identical(simu_bundle$run_id, PASTURE_RESULT_TAG)) {
+  simu_bundle
+} else {
+  simu_path <- file.path(out_base_p13b, "simu_res", sprintf("%s_pasture_simu_res.rds", PASTURE_RESULT_TAG))
+  if (file.exists(simu_path)) {
+    readRDS(simu_path)
+  } else {
+    list(
+      run_id     = PASTURE_RESULT_TAG,
+      simu_total = data.table::as.data.table(arrow::read_parquet(file.path(out_base_p13b, "simu_res", sprintf("%s_pasture_simu_total.parquet", PASTURE_RESULT_TAG))))
+    )
+  }
+}
 if (!identical(agg$run_id, PASTURE_RESULT_TAG) || !identical(simu$run_id, PASTURE_RESULT_TAG)) {
   stop("[p13b] Run ID mismatch between aggregated and SimU bundles.")
 }
 
-ep_lsk   <- standardize_spatial_keys(arrow::read_parquet(eurostat_priors_lsk_pq_path))
-ep_milk  <- standardize_spatial_keys(arrow::read_parquet(eurostat_priors_milk_pq_path))
-ep_mfa   <- standardize_spatial_keys(arrow::read_parquet(eurostat_priors_mfa_pq_path))
+if (exists("eurostat_priors", inherits = TRUE) && is.list(eurostat_priors)) {
+  ep_lsk  <- eurostat_priors$nuts2_livestock
+  ep_milk <- eurostat_priors$nuts2_milk
+  ep_mfa  <- eurostat_priors$nat_mfa
+} else {
+  ep_lsk  <- standardize_spatial_keys(arrow::read_parquet(eurostat_priors_lsk_pq_path))
+  ep_milk <- standardize_spatial_keys(arrow::read_parquet(eurostat_priors_milk_pq_path))
+  ep_mfa  <- standardize_spatial_keys(arrow::read_parquet(eurostat_priors_mfa_pq_path))
+}
 epic_ref <- standardize_spatial_keys(arrow::read_parquet(epic_grass_ref_pq_path))
 
 safe_cor <- function(x, y, method = "pearson") {
@@ -64,6 +97,18 @@ n2_base[, `:=`(
 )]
 
 ep_lsk_sub <- merge(ep_lsk, reg_years, by = c("nuts0_id", "year"), all = FALSE)[!is.na(heads_fss)]
+xwalk_leg_p13b <- if (exists("nuts2_legacy_crosswalk_csv", inherits = TRUE)) {
+  nuts2_legacy_crosswalk_csv
+} else {
+  "codes/support/dictionaries/nuts2_legacy_to_2016_crosswalk.csv"
+}
+ep_lsk_sub <- harmonize_legacy_nuts2_to_2016(
+  ep_lsk_sub,
+  target_nuts2_ids = unique(n2_space$nuts2_id),
+  xwalk_path       = xwalk_leg_p13b,
+  val_col          = "heads_fss",
+  group_cols       = c("nuts0_id", "year", "species", "fss_wave", "year_gap")
+)
 
 cmp_lsk <- merge(
   ep_lsk_sub[, .(nuts0_id, year, nuts2_id, species, fss_wave, year_gap, heads_fss)],
@@ -72,9 +117,18 @@ cmp_lsk <- merge(
 )
 cmp_lsk <- merge(
   cmp_lsk,
-  n2_base[, .(nuts0_id, year, nuts2_id, species, heads_base_area, heads_base_forage, lsu_per_head)],
+  n2_base[, .(nuts0_id, year, nuts2_id, species, heads_base_area, heads_base_forage)],
   by = c("nuts0_id", "year", "nuts2_id", "species"), all.x = TRUE
 )
+cmp_lsk <- merge(
+  cmp_lsk,
+  sp_nat[, .(nuts0_id, year, species, lsu_per_head)],
+  by = c("nuts0_id", "year", "species"), all.x = TRUE
+)
+n_unm_lsk <- sum(is.na(cmp_lsk$heads_ipf) & cmp_lsk$heads_fss > 0, na.rm = TRUE)
+if (n_unm_lsk > 0L) {
+  message(sprintf("  [p13b] %d harmonized FSS NUTS2 livestock rows have 0 modeled pasture cells (scored as 0).", n_unm_lsk))
+}
 for (col in c("heads_ipf", "lsu_ipf", "heads_base_area", "heads_base_forage")) {
   cmp_lsk[is.na(get(col)), (col) := 0]
 }
@@ -158,11 +212,22 @@ perf_nuts2_lsu <- merge(
 )
 
 ep_milk_sub <- merge(ep_milk[!is.na(milk_cow_t_eurostat)], reg_years, by = c("nuts0_id", "year"), all = FALSE)
+ep_milk_sub <- harmonize_legacy_nuts2_to_2016(
+  ep_milk_sub,
+  target_nuts2_ids = unique(n2_space$nuts2_id),
+  xwalk_path       = xwalk_leg_p13b,
+  val_col          = "milk_cow_t_eurostat",
+  group_cols       = intersect(c("nuts0_id", "year", "milk_year_gap"), names(ep_milk_sub))
+)
 dairy_nat   <- species_all[species == "dairy_cattle", .(nuts0_id, year, milk_nat_t = milk_t_alloc)]
 milk_mod    <- nuts2_all[species == "dairy_cattle", .(nuts0_id, year, nuts2_id, milk_mod_t = milk_t)]
 cmp_milk    <- merge(ep_milk_sub[, .(nuts0_id, year, nuts2_id, milk_cow_t_eurostat)], milk_mod, by = c("nuts0_id", "year", "nuts2_id"), all.x = TRUE)
 cmp_milk    <- merge(cmp_milk, n2_space[, .(nuts0_id, year, nuts2_id, area_share_nat, forage_share_nat)], by = c("nuts0_id", "year", "nuts2_id"), all.x = TRUE)
 cmp_milk    <- merge(cmp_milk, dairy_nat, by = c("nuts0_id", "year"), all.x = TRUE)
+n_unm_milk  <- sum(is.na(cmp_milk$milk_mod_t) & cmp_milk$milk_cow_t_eurostat > 0, na.rm = TRUE)
+if (n_unm_milk > 0L) {
+  message(sprintf("  [p13b] %d harmonized Eurostat NUTS2 milk rows have 0 modeled pasture/dairy cells (scored as 0).", n_unm_milk))
+}
 cmp_milk[is.na(milk_mod_t), milk_mod_t := 0]
 cmp_milk[, `:=`(
   milk_base_area_t   = fifelse(is.na(milk_nat_t) | is.na(area_share_nat), 0, milk_nat_t * area_share_nat),
@@ -230,13 +295,19 @@ perf_unfccc_sp <- species_all[, .(
 
 perf_unfccc_ctry <- perf_unfccc_sp[, .(
   ch4_ent_tier1_kt   = sum(ch4_ent_tier1_kt, na.rm = TRUE),
-  ch4_ent_unfccc_kt  = sum(ch4_ent_unfccc_kt, na.rm = TRUE),
-  ent_rel_diff_pct   = 100 * (sum(ch4_ent_tier1_kt, na.rm = TRUE) - sum(ch4_ent_unfccc_kt, na.rm = TRUE)) / sum(ch4_ent_unfccc_kt, na.rm = TRUE),
+  ch4_ent_unfccc_kt  = if (all(is.na(ch4_ent_unfccc_kt))) NA_real_ else sum(ch4_ent_unfccc_kt, na.rm = TRUE),
+  ent_rel_diff_pct   = {
+    u <- if (all(is.na(ch4_ent_unfccc_kt))) NA_real_ else sum(ch4_ent_unfccc_kt, na.rm = TRUE)
+    if (!is.na(u) && u > 0) 100 * (sum(ch4_ent_tier1_kt, na.rm = TRUE) - u) / u else NA_real_
+  },
   ch4_man_tier1_kt   = sum(ch4_man_tier1_kt, na.rm = TRUE),
-  ch4_man_unfccc_kt  = sum(ch4_man_unfccc_kt, na.rm = TRUE),
-  man_rel_diff_pct   = 100 * (sum(ch4_man_tier1_kt, na.rm = TRUE) - sum(ch4_man_unfccc_kt, na.rm = TRUE)) / sum(ch4_man_unfccc_kt, na.rm = TRUE),
+  ch4_man_unfccc_kt  = if (all(is.na(ch4_man_unfccc_kt))) NA_real_ else sum(ch4_man_unfccc_kt, na.rm = TRUE),
+  man_rel_diff_pct   = {
+    u <- if (all(is.na(ch4_man_unfccc_kt))) NA_real_ else sum(ch4_man_unfccc_kt, na.rm = TRUE)
+    if (!is.na(u) && u > 0) 100 * (sum(ch4_man_tier1_kt, na.rm = TRUE) - u) / u else NA_real_
+  },
   r_sp_ch4_ent       = safe_cor(ch4_ent_tier1_kt, ch4_ent_unfccc_kt),
-  rmse_sp_ch4_ent_kt = sqrt(mean((ch4_ent_tier1_kt - ch4_ent_unfccc_kt)^2, na.rm = TRUE))
+  rmse_sp_ch4_ent_kt = if (all(is.na(ch4_ent_unfccc_kt))) NA_real_ else sqrt(mean((ch4_ent_tier1_kt - ch4_ent_unfccc_kt)^2, na.rm = TRUE))
 ), by = .(nuts0_id, year)]
 
 out_tables <- list(
@@ -248,7 +319,7 @@ out_tables <- list(
   performance_ghg_unfccc_benchmark       = perf_unfccc_ctry
 )
 for (nm in names(out_tables)) {
-  fwrite(out_tables[[nm]], file.path(rep_dir, paste0(nm, ".csv")))
+  write_csv_atomic(out_tables[[nm]], file.path(rep_dir, paste0(nm, ".csv")))
   pq_p <- file.path(rep_dir, paste0(nm, ".parquet"))
   save_parquet_atomic(out_tables[[nm]], pq_p)
   write_output_sidecar(
@@ -277,4 +348,4 @@ perf_bundle <- list(
 )
 save_rds_atomic(perf_bundle, file.path(rep_dir, "pasture_performance_summary.rds"))
 
-message("  [p13b] Saved 5 non-self-contained external & sub-national performance benchmarks into ", rep_dir)
+message(sprintf("  [p13b] Saved %d non-self-contained external & sub-national performance benchmarks into %s", length(out_tables), rep_dir))

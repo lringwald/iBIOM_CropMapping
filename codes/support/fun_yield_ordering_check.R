@@ -28,11 +28,14 @@ test_yield_ordering <- function(alloc_df) {
   data.table::setcolorder(wide_dt, c("grid_id", "crop_code", lum_cols))
 
   yield_matrix <- as.matrix(wide_dt[, ..lum_cols])
-  is_valid <- apply(yield_matrix, 1L, function(v) {
-    v_clean <- stats::na.omit(as.numeric(v))
-    if (length(v_clean) <= 1L) return(TRUE)
-    all(diff(v_clean) <= 0)
-  })
+  running_min  <- rep(Inf, nrow(yield_matrix))
+  is_valid     <- rep(TRUE, nrow(yield_matrix))
+  for (j in seq_len(ncol(yield_matrix))) {
+    col_v <- yield_matrix[, j]
+    has_v <- is.finite(col_v)
+    is_valid[has_v & (col_v > running_min + 1e-9)] <- FALSE
+    running_min[has_v] <- pmin(running_min[has_v], col_v[has_v])
+  }
 
   violations <- as.data.frame(wide_dt[!is_valid])
   if (nrow(violations) == 0L) {

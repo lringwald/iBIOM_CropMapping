@@ -14,12 +14,6 @@ if (!exists("INPUT_DIR")) {
 
 country_lkp <- load_lookup_csv(country_lookup_csv, req_cols = c("nuts0_id", "in_eu28_lum"), key_cols = "nuts0_id")
 eu28_codes  <- as.character(country_lkp[in_eu28_lum == TRUE]$nuts0_id)
-n2_cw       <- load_lookup_csv(nuts2_crosswalk_csv, req_cols = c("nuts2_2021", "nuts2_2016"), key_cols = "nuts2_2021")
-nuts21_to_16_map <- stats::setNames(as.character(n2_cw$nuts2_2016), as.character(n2_cw$nuts2_2021))
-
-harmonize_nuts2 <- function(geo_vec) {
-  ifelse(geo_vec %in% names(nuts21_to_16_map), unname(nuts21_to_16_map[geo_vec]), geo_vec)
-}
 
 fetch_eurostat_dt <- function(id, filters) {
   df <- eurostat::get_eurostat(id = id, filters = filters, cache = FALSE, keepFlags = FALSE)
@@ -41,7 +35,7 @@ got <- fetch_eurostat_dt("ef_lsk_goats",  c(base_flt, list(animals = "A4200")))
 
 lsk_all <- rbindlist(list(bov, shp, got), fill = TRUE)
 lsk_all <- lsk_all[nuts0_id %in% eu28_codes & nchar(geo) == 4L & !grepl("ZZ$", geo)]
-lsk_all[, nuts2_id := harmonize_nuts2(geo)]
+lsk_all[, nuts2_id := harmonize_nuts2_2021_to_2016(geo, nuts2_crosswalk_csv)]
 
 lsk_w <- dcast(
   lsk_all,
@@ -56,9 +50,16 @@ lsk_flg <- dcast(
   fun.aggregate = function(x) paste(unique(na.omit(x)), collapse = ";")
 )
 
+n_na_dairy_bov <- sum(!is.na(lsk_w$A2000) & is.na(lsk_w$A2300F))
+n_neg_nd_bov   <- sum(!is.na(lsk_w$A2000) & !is.na(lsk_w$A2300F) & lsk_w$A2000 < lsk_w$A2300F)
+if (n_na_dairy_bov > 0L || n_neg_nd_bov > 0L) {
+  message(sprintf("  [prep_eurostat_priors] Bovine reconciliation: %d row(s) had NA dairy A2300F treated as 0; %d row(s) clamped where A2000 < A2300F.",
+                  n_na_dairy_bov, n_neg_nd_bov))
+}
+
 lsk_sp <- rbindlist(list(
   lsk_w[, .(nuts0_id, nuts2_id, year_src, species = "dairy_cattle",     heads_fss = A2300F)],
-  lsk_w[, .(nuts0_id, nuts2_id, year_src, species = "non_dairy_cattle", heads_fss = pmax(0, A2000 - fifelse(is.na(A2300F), 0, A2300F)))],
+  lsk_w[, .(nuts0_id, nuts2_id, year_src, species = "non_dairy_cattle", heads_fss = fifelse(is.na(A2000), NA_real_, pmax(0, A2000 - fifelse(is.na(A2300F), 0, A2300F))))],
   lsk_w[, .(nuts0_id, nuts2_id, year_src, species = "sheep",            heads_fss = A4100)],
   lsk_w[, .(nuts0_id, nuts2_id, year_src, species = "goats",            heads_fss = A4200)]
 ))
@@ -74,7 +75,7 @@ lsk_sp[fss_flag == "", fss_flag := NA_character_]
 
 target_years <- c(2000L, 2010L, 2018L)
 wave_pref <- list(
-  "2000" = c(2005L),
+  "2000" = c(2005L, 2007L, 2010L),
   "2010" = c(2010L, 2013L, 2007L),
   "2018" = c(2016L, 2020L, 2013L)
 )
@@ -171,7 +172,6 @@ out <- list(
   fss_mapping_log = fss_mapping_log,
   created_utc     = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 )
-save_rds_atomic(out, eurostat_priors_rds_path)
 save_parquet_atomic(nuts2_livestock, eurostat_priors_lsk_pq_path)
 save_parquet_atomic(mk, eurostat_priors_milk_pq_path)
 save_parquet_atomic(mfa_w, eurostat_priors_mfa_pq_path)
