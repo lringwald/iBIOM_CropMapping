@@ -63,7 +63,7 @@ By default (`OUTPUT_RESOLUTION = "1km"`, `KEEP_INTERMEDIATES = "0"`), final outp
 * `output/<tag>/aggregated/`: 7 canonical EU Parquets (`<tag>_pasture_*.parquet`, including `system_label` on `lum_all` & `species_alloc`) + `.json` sidecars.
 * `output/<tag>/simu_res/`: `<tag>_pasture_simu_{lum,total}.parquet` & `<tag>_pasture_globiom_simu.parquet` + `.json` sidecars.
 * `output/<tag>/report/`: `pasture_performance_summary.rds`, benchmark CSV/Parquet tables, `fig/*.png`, `<tag>_pasture_run_report.md`, and `<tag>_pasture_run_report.html`.
-* `output/<tag>/pasture_run_manifest.{rds,json}` (+ `entrypoint_manifest.json`).
+* `output/<tag>/pasture_run_manifest.json` (+ `entrypoint_manifest.json`; `.rds` also written when `KEEP_INTERMEDIATES=1` or `SKIP_EXISTING=1`).
 
 ---
 

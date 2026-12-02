@@ -49,8 +49,8 @@ Copy [`user_config_TEMPLATE.R`](user_config_TEMPLATE.R) to `user_config.R` (neve
     ├── 09_area_matching.R            Constrained spatial allocation via cascadecore::downscale() + KL diagnostic
     ├── 10_irri_matching.R            Binned irrigation likelihood placement (Bonn irrigated-area layer)
     ├── 11_production_matching.R      Yield shifter reconciliation + area balance & monotonicity checks
-    ├── 12_country_outputs.R          Exports FLT4S COGs (NA=-9999) + GPKG + Parquet + 9-group JSON sidecars
-    ├── 13_summarise.R                Explicit path-resolved aggregation (no globs) -> RDS + 3 Parquets
+    ├── 12_country_outputs.R          In-memory 100 m summary + opt-in per-country GPKG / 1 km / 100 m exports
+    ├── 13_summarise.R                EU-wide single-band & 4-level semantic hierarchy COGs + 3 canonical Parquets
     ├── 14_plot_results.R             Target fulfilment plots (output/<tag>/plot/cropland_target_comparison.png)
     ├── 15_aggregate_simu_lu.R        Pure-R SimU & GLOBIOM LU boundary aggregation (no gdxrrw)
     ├── 16_run_report.R               Markdown & non-self-contained HTML report with KL & COG verification
@@ -79,16 +79,19 @@ To force re-generation of any prepared input, list its step name in `FORCE_PREP`
 
 ## 3. Canonical Cropland Output Contracts (`output/<RESULT_TAG>/`)
 
+By default (`OUTPUT_RESOLUTION = "1km"`, `KEEP_INTERMEDIATES = "0"`), final outputs retain only unified EU-wide single-band & hierarchy COGs, Parquet tables, and summaries/reports (per-country `.rds`, `country_res/` intermediates, and duplicate `.rds` bundles are pruned automatically after reporting unless `KEEP_INTERMEDIATES=1` or `SKIP_EXISTING=1`; per-country `.gpkg`, 1 km multiband COGs, and 100 m Parquets/COGs are opt-in via `EXPORT_COUNTRY_*` / `EXPORT_CROPLAND_100M_PER_CROP` / `OUTPUT_RESOLUTION`).
+
 All internal tables use lowercase `snake_case` columns (`grid_id`, `x_laea_m`, `y_laea_m`, `nuts0_id`, `nuts_id`, `simu_id`, `crop_code`, `mgmt_class`, `year`, `area_km2`, `area_ha = area_km2 * 100`, `yield_t_ha`, `n_fert_kg_ha`, `irri_water_mm`, `soc_t_c_ha`, `soc_flux_t_c_ha_yr`):
 
-* `output/<tag>/cropland_<nuts0>_<year>_<tag>.rds`: Per country × year atomic bundle (`final_alloc`, `crop_summary`, `area_alloc_result`, `irri_summary`, `raster_table_max_rel_diff`, `prior_kl_div`).
-* `output/<tag>/country_res/` (each with 9-group `.json` sidecar):
-  * `<tag>_cropland_1km_<nuts0>_<year>.parquet`: Canonical cell × crop × management tabular Parquet (`area_km2` and `area_ha`).
-  * `<tag>_cropland_<layer>_1km_<nuts0>_<year>.tif` & `.gpkg` (`layer` in `area_ha`, `yield_t_ha`, `n_fert_kg_ha`, `irri_water_mm`, `soc_t_c_ha`, `soc_flux_t_c_ha_yr`): `FLT4S` COGs (`NAflag = -9999`), where `area_ha` is verified against the source table to relative diff `<= 1e-4`.
-* `output/<tag>/aggregated/`: `<tag>_cropland_aggregated.rds` plus `<tag>_cropland_{alloc,crop_summary,irri_summary}.parquet` (+ `.json` sidecars).
-* `output/<tag>/simu_res/`: `<tag>_cropland_simu_globiom.rds`, canonical `<tag>_cropland_simu_summary.parquet`, and GLOBIOM LU boundary `<tag>_cropland_globiom_lu.parquet` (+ `.json` sidecars; preserves upstream `M3.rf -> HI` per `lum_crop_classes.csv`).
-* `output/<tag>/report/`: `cropland_report_objects.rds`, CSV tables, `fig/*.png`, `<tag>_cropland_run_report.md`, and non-self-contained `<tag>_cropland_run_report.html`.
-* `output/<tag>/cropland_run_manifest.{rds,json}` & `cropland_layer_catalogue.csv`.
+* `output/<tag>/cropland_layer_catalogue.csv`: Distributable indicator catalogue and band metadata.
+* `output/<tag>/raster_res/1km/` (each with 9-group `.json` sidecar):
+  * `<tag>_cropland_<layer>_europe_1km_<year>.tif`: 6 single-band `EPSG:3035` `FLT4S` COGs (`layer` in `area_ha`, `yield_t_ha`, `n_fert_kg_ha`, `irri_water_mm`, `soc_t_c_ha`, `soc_flux_t_c_ha_yr`).
+  * `<tag>_cropland_area_ha_hierarchy_europe_1km_<year>.tif` & `<tag>_cropland_production_t_hierarchy_europe_1km_<year>.tif`: 4-level semantic dual-hierarchy COGs (`Cropland` -> `mgmt_class` -> `crop_code` -> `mgmt_class x crop_code`).
+  * `<tag>_cropland_<layer>_by_crop_europe_1km_<year>.tif`: Per-crop EU intensive indicator COGs (`yield_t_ha`, `n_fert_kg_ha`, `irri_water_mm`, `soc_t_c_ha`, `soc_flux_t_c_ha_yr`).
+* `output/<tag>/aggregated/`: Canonical EU Parquets (`<tag>_cropland_{alloc,crop_summary,irri_summary}.parquet` + `.json` sidecars).
+* `output/<tag>/simu_res/`: Simulation Unit (`SimU`) & GLOBIOM boundary Parquets (`<tag>_cropland_simu_summary.parquet` and `<tag>_cropland_globiom_lu.parquet` + `.json` sidecars; preserves upstream `M3.rf -> HI` per `lum_crop_classes.csv`).
+* `output/<tag>/report/` & `output/<tag>/plot/`: CSV/benchmark tables, `fig/*.png`, `cropland_target_comparison.png`, `<tag>_cropland_run_report.md`, and `<tag>_cropland_run_report.html`.
+* `output/<tag>/cropland_run_manifest.json` (+ `entrypoint_manifest.json`; `.rds` also written when `KEEP_INTERMEDIATES=1` or `SKIP_EXISTING=1`).
 
 ---
 
@@ -102,9 +105,8 @@ All internal tables use lowercase `snake_case` columns (`grid_id`, `x_laea_m`, `
 
 ## 5. Verification Tests
 
-Run offline unit & end-to-end contract tests anytime from the repository root:
+Run the full 4-suite offline unit, spatial, and end-to-end contract test harness from the repository root:
 
 ```bash
-Rscript tests/test_cropland_area_matching.R
-Rscript tests/test_cropland_outputs_and_contracts.R
+Rscript tests/run_all_tests.R
 ```
