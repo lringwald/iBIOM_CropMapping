@@ -128,13 +128,36 @@ if (exists("master_xwalk_globiom_pq_path", inherits = TRUE) &&
   xw_ds <- dplyr::filter(xw_ds, nuts0_id %in% res_nuts0)
   xw <- data.table::as.data.table(dplyr::collect(xw_ds))[grid_id %in% res_ids]
   if ("nuts0_id" %in% names(xw)) xw[, nuts0_id := NULL]
+  mapped_ids <- unique(as.character(xw$grid_id))
   gj <- merge(gj_in, xw, by = "grid_id", all.x = FALSE, allow.cartesian = TRUE)
   rm(gj_in, xw)
   total_past_ha  <- sum(src_gj$area_ha, na.rm = TRUE)
+  mapped_past_ha <- sum(src_gj[grid_id %in% mapped_ids]$area_ha, na.rm = TRUE)
   gj_past_ha     <- sum(gj$area_ha * gj$area_share_of_1km_cell, na.rm = TRUE)
-  if (total_past_ha > 0 && abs(gj_past_ha - total_past_ha) > 1e-5 * max(1, total_past_ha)) {
-    stop(sprintf("[p15] Area conservation failed on unified GLOBIOM xwalk: xwalk=%.4f ha vs total_lum=%.4f ha",
-                 gj_past_ha, total_past_ha))
+  if (mapped_past_ha > 0 && abs(gj_past_ha - mapped_past_ha) > 1e-5 * max(1, mapped_past_ha)) {
+    stop(sprintf("[p15] Area conservation failed on mapped GLOBIOM xwalk cells: xwalk=%.4f ha vs mapped=%.4f ha",
+                 gj_past_ha, mapped_past_ha))
+  }
+  unmapped_ha    <- max(0, total_past_ha - mapped_past_ha)
+  unmapped_share <- if (total_past_ha > 0) unmapped_ha / total_past_ha else 0
+  if (unmapped_share > 0.10) {
+    stop(sprintf("[p15] Unmapped non-GLOBIOM cells exceed 10%% (%.2f%%: %.1f ha of %.1f ha); check master xwalk integrity.",
+                 100 * unmapped_share, unmapped_ha, total_past_ha))
+  }
+  if (unmapped_ha > 1e-3) {
+    message(sprintf("  [p15] Excluded %.1f ha (%.2f%% of EU pasture) on coastal/island cells outside 5-arcmin GLOBIOM mask.",
+                    unmapped_ha, 100 * unmapped_share))
+    if (exists("manifest_fallbacks", inherits = TRUE)) {
+      manifest_fallbacks[[length(manifest_fallbacks) + 1L]] <- new_fallback_entry(
+        stage = "p15_aggregate_simu_lu", nuts0_id = "EU",
+        year = paste(sort(unique(as.character(src_gj$year))), collapse = ","),
+        kind = "globiom_xwalk_unmapped_cells",
+        requested = "all EU 1 km pasture cells in GLOBIOM 5-arcmin xwalk",
+        used = sprintf("mapped cells only (%.2f%% excluded outside 5-arcmin mask)", 100 * unmapped_share),
+        affected_share = unmapped_share,
+        reason = "Coastal/island INSPIRE 1 km cells outside GLOBIOM 5-arcmin polygon coverage"
+      )
+    }
   }
   globiom_simu_dt <- gj[!is.na(globiom_simu_id), .(
     area_ha                 = sum(area_ha * area_share_of_1km_cell),

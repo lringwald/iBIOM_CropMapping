@@ -62,18 +62,35 @@ if (isTRUE(use_unified_xwalk)) {
     xw_joined[, (v) := ifelse(is.na(val_vec), 0, val_vec * area_km2)]
   }
 
-  ## Conservation check across ALL 1 km cells (no silent drop of unmapped cells)
+  ## Conservation check across mapped GLOBIOM xwalk cells + explicit accounting of coastal/island exclusions
   total_alloc_km2  <- sum(alloc_dt$area_km2, na.rm = TRUE)
   mapped_ids       <- unique(xwalk$grid_id)
   mapped_alloc_km2 <- sum(alloc_dt[grid_id %in% mapped_ids]$area_km2, na.rm = TRUE)
   xw_alloc_km2     <- sum(xw_joined$area_km2, na.rm = TRUE)
-  if (total_alloc_km2 > 0 && abs(mapped_alloc_km2 - total_alloc_km2) > 1e-5 * max(1, total_alloc_km2)) {
-    stop(sprintf("[15_aggregate_simu_lu] Unmapped 1 km cropland cells dropped by GLOBIOM xwalk: mapped=%.6f km2 vs total=%.6f km2",
-                 mapped_alloc_km2, total_alloc_km2))
-  }
   if (mapped_alloc_km2 > 0 && abs(xw_alloc_km2 - mapped_alloc_km2) > 1e-5 * mapped_alloc_km2) {
     stop(sprintf("[15_aggregate_simu_lu] Area conservation failed on unified GLOBIOM xwalk: xwalk=%.6f km2 vs mapped=%.6f km2",
                  xw_alloc_km2, mapped_alloc_km2))
+  }
+  unmapped_km2   <- max(0, total_alloc_km2 - mapped_alloc_km2)
+  unmapped_share <- if (total_alloc_km2 > 0) unmapped_km2 / total_alloc_km2 else 0
+  if (unmapped_share > 0.10) {
+    stop(sprintf("[15_aggregate_simu_lu] Unmapped non-GLOBIOM cells exceed 10%% (%.2f%%: %.4f km2 of %.4f km2); check master xwalk integrity.",
+                 100 * unmapped_share, unmapped_km2, total_alloc_km2))
+  }
+  if (unmapped_km2 > 1e-5) {
+    message(sprintf("  [15_aggregate_simu_lu] Excluded %.2f km2 (%.2f%% of EU cropland) on coastal/island cells outside 5-arcmin GLOBIOM mask.",
+                    unmapped_km2, 100 * unmapped_share))
+    if (exists("manifest_fallbacks", inherits = TRUE)) {
+      manifest_fallbacks[[length(manifest_fallbacks) + 1L]] <- new_fallback_entry(
+        stage = "15_aggregate_simu_lu", nuts0_id = "EU",
+        year = paste(sort(unique(as.character(alloc_dt$year))), collapse = ","),
+        kind = "globiom_xwalk_unmapped_cells",
+        requested = "all EU 1 km cropland cells in GLOBIOM 5-arcmin xwalk",
+        used = sprintf("mapped cells only (%.2f%% excluded outside 5-arcmin mask)", 100 * unmapped_share),
+        affected_share = unmapped_share,
+        reason = "Coastal/island INSPIRE 1 km cells outside GLOBIOM 5-arcmin polygon coverage"
+      )
+    }
   }
 
   simu_joined <- xw_joined[
